@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LSPD Mitarbeiterliste</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Header Banner -->
+  <header class="top-banner">
+    <div class="banner-left">
+      <div class="seal-wrapper" id="sealWrapper" title="Logo ändern in Einstellungen">
+        <!-- Detailed LSPD Vector Emblem -->
+        <svg id="defaultSealSvg" class="lspd-seal" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="sealBlue" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#24477a" />
+              <stop offset="75%" stop-color="#13294b" />
+              <stop offset="100%" stop-color="#0b1930" />
+            </radialGradient>
+            <linearGradient id="sealGold" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#f6d878" />
+              <stop offset="50%" stop-color="#c99b2e" />
+              <stop offset="100%" stop-color="#8e6814" />
+            </linearGradient>
+          </defs>
+          <circle cx="60" cy="60" r="57" fill="url(#sealBlue)" stroke="url(#sealGold)" stroke-width="3.5" />
+          <circle cx="60" cy="60" r="51" fill="none" stroke="url(#sealGold)" stroke-width="1.2" stroke-dasharray="2.5 2" />
+          <circle cx="60" cy="60" r="39" fill="#183561" stroke="url(#sealGold)" stroke-width="2" />
+          <!-- Starburst rays -->
+          <g stroke="url(#sealGold)" stroke-width="1.1" opacity="0.65">
+            <line x1="60" y1="24" x2="60" y2="96" />
+            <line x1="24" y1="60" x2="96" y2="60" />
+            <line x1="35" y1="35" x2="85" y2="85" />
+            <line x1="85" y1="35" x2="35" y2="85" />
+          </g>
+          <!-- Central Shield & Eagle -->
+          <path d="M44 43 C52 38, 68 38, 76 43 L74 66 C72 76, 60 83, 60 83 C60 83, 48 76, 46 66 Z" fill="url(#sealGold)" stroke="#fff" stroke-width="1" />
+          <path d="M47 46 C53 42, 67 42, 73 46 L71 65 C69 73, 60 79, 60 79 C60 79, 51 73, 49 65 Z" fill="#173766" />
+          <!-- Stripes on shield -->
+          <rect x="51" y="57" width="3.5" height="15" fill="#b80000" />
+          <rect x="56" y="57" width="3.5" height="17" fill="#ffffff" />
+          <rect x="61" y="57" width="3.5" height="17" fill="#b80000" />
+          <rect x="66" y="57" width="3.5" height="15" fill="#ffffff" />
+          <rect x="49" y="46" width="22" height="11" fill="#0d264c" />
+          <!-- Eagle Wings -->
+          <path d="M36 47 Q48 41 60 47 Q72 41 84 47 Q76 54 60 51 Q44 54 36 47 Z" fill="url(#sealGold)" />
+          <circle cx="60" cy="43" r="3.5" fill="#ffffff" />
+          <!-- Curved Text -->
+          <path id="topArc" d="M 17,60 A 43,43 0 1,1 103,60" fill="none" />
+          <path id="botArc" d="M 105,62 A 45,45 0 1,1 15,62" fill="none" />
+          <text font-size="7.2" font-weight="700" fill="#f3d678" letter-spacing="1.4" font-family="Segoe UI, Arial, sans-serif">
+            <textPath href="#topArc" startOffset="50%" text-anchor="middle">LOS SANTOS</textPath>
+          </text>
+          <text font-size="6.4" font-weight="700" fill="#f3d678" letter-spacing="1" font-family="Segoe UI, Arial, sans-serif">
+            <textPath href="#botArc" startOffset="50%" text-anchor="middle">POLICE DEPARTMENT</textPath>
+          </text>
+        </svg>
+        <img id="customLogoImg" class="lspd-seal hidden" alt="Logo" />
+      </div>
+      <div class="banner-titles">
+        <div class="title-eyebrow">LOS SANTOS POLICE DEPARTMENT</div>
+        <div class="title-main-row">
+          <h1 id="headerTitle">LSPD</h1>
+          <span class="title-dot">•</span>
+          <h2 id="headerSubtitle">Mitarbeiterliste</h2>
+        </div>
+      </div>
+
+      <!-- Main View Navigation Tabs -->
+      <nav class="main-view-tabs" aria-label="Ansicht wechseln">
+        <button type="button" class="view-tab-btn active" id="tabBtnRoster" data-switch-view="roster">
+          <span>📋</span> Verzeichnis
+          <span class="tab-badge" id="navRosterCount">0</span>
+        </button>
+        <button type="button" class="view-tab-btn" id="tabBtnDn" data-switch-view="dn">
+          <span>🔢</span> Dienstnummern
+          <span class="tab-badge tab-badge-red" id="navDnCount">0 / 420</span>
+        </button>
+        <button type="button" class="view-tab-btn" id="tabBtnArchive" data-switch-view="archive">
+          <span>🗄️</span> Archiv
+          <span class="tab-badge" id="navArchiveCount">0</span>
+        </button>
+      </nav>
+    </div>
+
+    <div class="banner-actions">
+      <div class="search-box">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="searchInput" placeholder="Suche (Name, DN, Passnr., Rang, Abt.)..." autocomplete="off" />
+        <button id="clearSearchBtn" class="icon-btn hidden" title="Suche leeren">✕</button>
+      </div>
+
+      <button id="addEmployeeBtn" class="btn btn-primary">
+        <span>＋</span> Mitarbeiter
+      </button>
+
+      <button id="manageConfigBtn" class="btn btn-secondary" title="Ränge, Abteilungen, Ausbildungen & Farben verwalten">
+        <span>⚙</span> Struktur
+      </button>
+
+      <button id="manageAccessBtn" class="btn btn-secondary" title="Benutzer-Zugriffe (Admin / Bearbeiter) & GitHub Pages Cloud-Datenbank verwalten">
+        <span>👥</span> Zugriff
+      </button>
+
+      <div class="dropdown-wrap" id="dataMenuWrap">
+        <button id="dataMenuBtn" class="btn btn-secondary" title="Daten exportieren, importieren oder zurücksetzen">
+          <span>💾</span> Daten ▾
+        </button>
+        <div id="dataDropdown" class="dropdown-menu hidden">
+          <button id="exportJsonBtn" class="dropdown-item">📥 Backup speichern (.json)</button>
+          <button id="importJsonBtn" class="dropdown-item">📤 Backup laden (.json)</button>
+          <button id="exportCsvBtn" class="dropdown-item">📊 Als CSV / Excel exportieren</button>
+          <div class="dropdown-divider" id="dataDangerDivider"></div>
+          <button id="clearAllEmployeesBtn" class="dropdown-item text-danger">🗑 Alle Mitarbeiter leeren</button>
+          <button id="loadDemoBtn" class="dropdown-item text-danger">🔄 Komplett auf Standard zurücksetzen (leer)</button>
+        </div>
+        <input type="file" id="importJsonInput" accept=".json" class="hidden" />
+      </div>
+
+      <!-- Current Role Badge & Login/Logout Button -->
+      <div class="auth-status-group">
+        <span id="roleStatusBadge" class="role-status-badge role-admin" title="Aktuelle Berechtigungsstufe">👑 Admin</span>
+        <button id="authActionBtn" class="btn btn-secondary btn-sm" title="Anmelden oder Ansicht wechseln">🔒 Login</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- VIEW 1: MITARBEITERVERZEICHNIS -->
+  <div id="rosterViewContainer">
+    <!-- Top Dashboard Stats + Mausparkplatz -->
+    <section class="dashboard-section">
+      <div class="stats-container">
+        <!-- Row 1: Rank Category Stats + Gesamt -->
+        <div class="stats-row" id="categoryStatsRow"></div>
+        <!-- Row 2: Department Stats -->
+        <div class="stats-row" id="deptStatsRow"></div>
+      </div>
+
+      <!-- Mausparkplatz -->
+      <div class="mausparkplatz" id="mausparkplatzBox" title="Hier kannst du den Mauszeiger sicher ablegen, ohne versehentlich Checkboxen anzuklicken.">
+        <div class="mausparkplatz-icon">🅿️</div>
+        <span class="mausparkplatz-label" id="mausparkplatzLabel">Mausparkplatz</span>
+        <span class="mausparkplatz-sub">Sichere Ablagefläche für den Mauszeiger</span>
+        <span class="mausparkplatz-status">● Maus sicher geparkt</span>
+      </div>
+    </section>
+
+    <!-- Active Filter Indicator Bar (only shown when filter/search active) -->
+    <div id="filterInfoBar" class="filter-info-bar hidden">
+      <span id="filterInfoText">Filter aktiv</span>
+      <button id="resetFilterBtn" class="btn-reset-filter">Alle anzeigen ✕</button>
+    </div>
+
+    <!-- Main Spreadsheet Table Container -->
+    <main class="sheet-wrapper">
+      <div class="table-scroll-container" id="tableScrollContainer">
+        <table class="lspd-table" id="rosterTable">
+          <colgroup id="rosterColgroup"></colgroup>
+          <thead id="rosterThead"></thead>
+          <tbody id="rosterTbody"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <!-- VIEW 2: PERSONALABTEILUNG - DIENSTNUMMERNSYSTEM -->
+  <div id="dnViewContainer" class="dn-view-wrapper view-inactive">
+    <!-- Top Header Strip for Dienstnummernsystem -->
+    <section class="dn-hero-bar">
+      <div class="dn-hero-left">
+        <div class="dn-hero-titles">
+          <span class="dn-eyebrow">LOS SANTOS POLICE DEPARTMENT</span>
+          <h3>Personalabteilung – Dienstnummern</h3>
+          <p class="dn-hint">Rechts die <strong>ID (Reisepassnr.)</strong> eintragen → links wird automatisch der <strong>Name</strong> aus dem Mitarbeiterverzeichnis gesetzt, die DN rot markiert und im Verzeichnis hinterlegt (manuelle Eingabe ebenfalls jederzeit möglich).</p>
+        </div>
+        <div class="dn-summary-pills">
+          <div class="dn-stat-pill free">
+            <span class="dot"></span>
+            <span>Frei: <strong id="dnFreeCount">420</strong></span>
+          </div>
+          <div class="dn-stat-pill taken">
+            <span class="dot"></span>
+            <span>Vergeben: <strong id="dnTakenCount">0</strong></span>
+          </div>
+          <div class="dn-stat-pill total">
+            <span>Mitarbeiterzahl: <strong id="dnTotalEmpCount">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dn-hero-right">
+        <div class="dn-controls-stack">
+          <div class="search-box dn-search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="dnSearchInput" placeholder="DN, Name oder ID filtern / springen..." autocomplete="off" />
+            <button id="dnClearSearchBtn" class="icon-btn hidden" title="Filter leeren">✕</button>
+          </div>
+          <div class="dn-layout-btns">
+            <button type="button" id="toggleDnLayoutBtn" class="btn btn-sm btn-secondary" title="Zwischen Nebeneinander-Ansicht (wie im Sheet) und Raster-Ansicht wechseln">
+              ⇄ Ansicht: Nebeneinander
+            </button>
+            <button type="button" id="toggleDnMatrixBtn" class="btn btn-sm btn-secondary" title="Übersichtsmatrix (01-420) ein-/ausblenden">
+              ▦ Übersicht (01–420)
+            </button>
+          </div>
+        </div>
+
+        <!-- Dedicated Blue Mausparkplatz matching the Dienstnummern sheet -->
+        <div class="dn-mausparkplatz" title="Sichere Mausablage">
+          <span class="dn-maus-title">Mausparkplatz</span>
+          <span class="dn-maus-active">● Geparkt</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Workspace: Left 14x30 Green/Red Overview Matrix + Right 30-Number Assignment Blocks -->
+    <div id="dnWorkspace" class="dn-workspace layout-side">
+      <!-- Left: 14x30 Overview Matrix (LSPD 01 .. LSPD 420) -->
+      <aside id="dnMatrixCard" class="dn-matrix-card">
+        <div class="dn-card-header">
+          <span>Übersicht Dienstnummern (LSPD 01 – LSPD 420)</span>
+          <span class="dn-card-sub">Klick auf eine Nummer springt direkt zum Eingabefeld</span>
+        </div>
+        <div class="dn-matrix-scroll">
+          <div id="dnOverviewMatrix" class="dn-overview-matrix"></div>
+        </div>
+      </aside>
+
+      <!-- Right: 14 Blocks of 30 Numbers (00-30, 31-60, ..., 391-420) + Footer Counters -->
+      <section class="dn-blocks-section">
+        <div id="dnBlocksScroller" class="dn-blocks-scroller">
+          <div id="dnBlocksTrack" class="dn-blocks-track"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Datalist for ID Autocomplete from Mitarbeiterverzeichnis -->
+    <datalist id="employeeIdDatalist"></datalist>
+  </div>
+
+  <!-- VIEW 3: MITARBEITERARCHIV (HISTORIE ENTFERNTER MITARBEITER) -->
+  <div id="archiveViewContainer" class="archive-view-wrapper view-inactive">
+    <section class="dn-hero-bar archive-hero-bar">
+      <div class="dn-hero-left">
+        <div class="dn-hero-titles">
+          <span class="dn-eyebrow">LOS SANTOS POLICE DEPARTMENT • PERSONALHISTORIE</span>
+          <h3>Mitarbeiterarchiv – Ehemalige Mitglieder</h3>
+          <p class="dn-hint">
+            Alle entfernten Mitarbeiter werden hier automatisch mit <strong>Eintritts- &amp; Austrittsdatum</strong>, ehemaliger <strong>Dienstnummer</strong>, letztem <strong>Rang</strong>, <strong>Abteilungen/Rollen</strong>, <strong>Ausbildungen</strong> und ihren <strong>Rechten</strong> protokolliert.
+          </p>
+        </div>
+        <div class="dn-summary-pills">
+          <div class="dn-stat-pill total">
+            <span>Archivierte Einträge: <strong id="archiveTotalCount">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dn-hero-right" style="align-items:center;">
+        <div class="search-box dn-search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="archiveSearchInput" placeholder="Archiv durchsuchen (Name, ID, DN, Rang, Rolle, Grund)..." autocomplete="off" />
+          <button id="archiveClearSearchBtn" class="icon-btn hidden" title="Suche leeren">✕</button>
+        </div>
+        <button type="button" id="exportArchiveCsvBtn" class="btn btn-secondary btn-sm" title="Mitarbeiterarchiv als CSV / Excel exportieren">
+          📊 Archiv-CSV
+        </button>
+        <button type="button" id="clearArchiveBtn" class="btn btn-danger btn-sm hidden" title="Gesamtes Archiv endgültig leeren (Nur Admin)">
+          🗑 Archiv leeren
+        </button>
+      </div>
+    </section>
+
+    <section class="archive-table-card">
+      <div class="archive-table-scroll">
+        <table class="archive-table" id="archiveTable">
+          <thead>
+            <tr>
+              <th style="width:120px;">ID &amp; Ehem. DN</th>
+              <th style="width:165px;">Name &amp; Kontakt</th>
+              <th style="width:185px;">Zeitraum (Von – Bis)</th>
+              <th style="width:195px;">Letzter Rang &amp; Gruppe</th>
+              <th style="width:240px;">Abteilungen, Rollen &amp; Rechte</th>
+              <th>Abgeschlossene Ausbildungen</th>
+              <th style="width:220px;">Strikes &amp; Austrittsgrund</th>
+              <th id="archiveActionTh" style="width:94px;">Aktion</th>
+            </tr>
+          </thead>
+          <tbody id="archiveTbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Quick Floating Popover for Inline Badge / Rank / Counter Editing -->
+  <div id="inlinePopover" class="inline-popover hidden"></div>
+
+  <!-- Add / Edit Employee Modal -->
+  <div id="employeeModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="employeeModalTitle">Mitarbeiter hinzufügen</h3>
+        <button class="modal-close" data-close-modal="employeeModal">✕</button>
+      </div>
+      <form id="employeeForm" class="modal-body">
+        <input type="hidden" id="empId" />
+
+        <div class="form-grid-4">
+          <div class="form-group">
+            <label for="empPassport">Reisepassnr.</label>
+            <input type="text" id="empPassport" placeholder="z.B. 256032" required />
+          </div>
+          <div class="form-group">
+            <label for="empDn">DN (optional / automatisch)</label>
+            <input type="text" id="empDn" placeholder="z.B. 01 (oder leer lassen)" />
+          </div>
+          <div class="form-group span-2">
+            <label for="empName">Name</label>
+            <input type="text" id="empName" placeholder="Vor- und Nachname" required />
+          </div>
+        </div>
+
+        <div class="form-grid-4">
+          <div class="form-group span-2">
+            <label for="empRank">Rang</label>
+            <div class="input-with-btn">
+              <select id="empRank" required></select>
+              <button type="button" id="quickAddRankBtn" class="btn btn-sm btn-secondary" title="Neuen Rang anlegen">＋ Rang</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="empCategory">Bereich / Kategorie</label>
+            <select id="empCategory"></select>
+          </div>
+          <div class="form-group">
+            <label for="empPhone">Tel. Nr.</label>
+            <input type="text" id="empPhone" placeholder="z.B. 35-60-320" />
+          </div>
+        </div>
+
+        <div class="form-grid-4">
+          <div class="form-group">
+            <label for="empVacation">Urlaub</label>
+            <input type="text" id="empVacation" value="0/3" placeholder="0/3" />
+          </div>
+          <div class="form-group">
+            <label for="empStrikes">Strikes</label>
+            <input type="text" id="empStrikes" value="0/3" placeholder="0/3" />
+          </div>
+          <div class="form-group">
+            <label for="empHireDate">Einstellung</label>
+            <div class="input-with-btn">
+              <input type="text" id="empHireDate" placeholder="TT.MM.JJJJ" />
+              <button type="button" class="btn btn-sm btn-secondary" data-today-target="empHireDate" title="Heutiges Datum setzen">Heute</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="empPromoDate">Letzte Rangänderung</label>
+            <div class="input-with-btn">
+              <input type="text" id="empPromoDate" placeholder="TT.MM.JJJJ" />
+              <button type="button" class="btn btn-sm btn-secondary" data-today-target="empPromoDate" title="Heutiges Datum setzen">Heute</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3 Abteilungen Slots -->
+        <div class="form-section">
+          <div class="form-section-header">
+            <label>Abteilungen / Rollen (bis zu 3 Slots wie in der Liste)</label>
+            <button type="button" id="quickAddBadgeBtn" class="btn btn-sm btn-secondary">＋ Neue Abteilung / Rolle erstellen</button>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label class="sub-label" for="empDept0">Slot 1</label>
+              <select id="empDept0"></select>
+            </div>
+            <div class="form-group">
+              <label class="sub-label" for="empDept1">Slot 2</label>
+              <select id="empDept1"></select>
+            </div>
+            <div class="form-group">
+              <label class="sub-label" for="empDept2">Slot 3</label>
+              <select id="empDept2"></select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ausbildungen / Module Checkboxes -->
+        <div class="form-section">
+          <div class="form-section-header">
+            <label>Ausbildungen &amp; Module</label>
+            <div class="btn-group-inline">
+              <button type="button" id="checkAllModulesBtn" class="btn btn-sm btn-secondary">☑ Alle auswählen</button>
+              <button type="button" id="uncheckAllModulesBtn" class="btn btn-sm btn-secondary">☐ Alle abwählen</button>
+            </div>
+          </div>
+          <div id="empModulesGrid" class="modules-form-grid"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="deleteEmpFromModalBtn" class="btn btn-danger hidden">🗑 Mitarbeiter löschen</button>
+          <div class="footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="employeeModal">Abbrechen</button>
+            <button type="submit" class="btn btn-primary">💾 Speichern</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Structure & Settings Modal (Manage Ranks, Badges, Department Stats, Modules, Header) -->
+  <div id="configModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <h3>⚙ Struktur, Abteilungen, Ränge &amp; Spalten verwalten</h3>
+        <button class="modal-close" data-close-modal="configModal">✕</button>
+      </div>
+
+      <div class="config-tabs">
+        <button class="config-tab active" data-tab="tabBadges">Abteilungen &amp; Badges</button>
+        <button class="config-tab" data-tab="tabRanks">Ränge &amp; Bereiche</button>
+        <button class="config-tab" data-tab="tabModules">Ausbildungs-Spalten</button>
+        <button class="config-tab" data-tab="tabGeneral">Titel &amp; Logo</button>
+      </div>
+
+      <div class="modal-body config-body">
+        <!-- TAB 1: Badges & Top Department Counters -->
+        <div id="tabBadges" class="tab-pane active">
+          <div class="two-col-config">
+            <div class="config-panel">
+              <h4>Abteilungs- &amp; Rollen-Badges (für die 3 Spalten)</h4>
+              <p class="hint-text">Jedes Badge hat einen eigenen Namen, Hintergrundfarbe, Textfarbe und zählt optional für eine Statistik-Box oben.</p>
+              <div class="add-inline-bar">
+                <input type="text" id="newBadgeName" placeholder="Name (z.B. SWAT-Leitung)" />
+                <button type="button" class="color-swatch-btn" id="newBadgeBg" data-color="#2ca05a" title="Hintergrundfarbe wählen"></button>
+                <button type="button" class="color-swatch-btn" id="newBadgeFg" data-color="#ffffff" title="Textfarbe wählen"></button>
+                <select id="newBadgeStatGroup" title="Zählt für Statistik-Box"></select>
+                <button type="button" id="addBadgeBtn" class="btn btn-primary btn-sm">＋ Hinzufügen</button>
+              </div>
+              <div id="badgesConfigList" class="config-list"></div>
+            </div>
+
+            <div class="config-panel">
+              <h4>Obere Abteilungs-Statistikboxen (Zeile 2)</h4>
+              <p class="hint-text">Diese Boxen erscheinen oben unter den Ranggruppen (HR, IAD, S.W.A.T, TF, TD, PR, TOW...) und zählen automatisch die zugeordneten Mitarbeiter.</p>
+              <div class="add-inline-bar">
+                <input type="text" id="newStatDeptName" placeholder="Kürzel (z.B. ASU)" />
+                <button type="button" class="color-swatch-btn" id="newStatDeptBg" data-color="#5bc0de" title="Farbe wählen"></button>
+                <button type="button" class="color-swatch-btn" id="newStatDeptFg" data-color="#ffffff" title="Textfarbe wählen"></button>
+                <button type="button" id="addStatDeptBtn" class="btn btn-primary btn-sm">＋ Box</button>
+              </div>
+              <div id="statDeptsConfigList" class="config-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Ranks & Categories -->
+        <div id="tabRanks" class="tab-pane hidden">
+          <div class="two-col-config">
+            <div class="config-panel">
+              <h4>Ränge (Sortierung nach Rang-Nr. absteigend)</h4>
+              <p class="hint-text">Wird einem Mitarbeiter ein Rang zugewiesen, landet er automatisch im zugehörigen Bereich.</p>
+              <div class="add-inline-bar">
+                <input type="number" id="newRankOrder" placeholder="Nr. (z.B. 21)" style="width:80px" />
+                <input type="text" id="newRankLabel" placeholder="Bezeichnung (z.B. 21. Detective)" />
+                <select id="newRankCat"></select>
+                <button type="button" id="addRankBtn" class="btn btn-primary btn-sm">＋ Rang</button>
+              </div>
+              <div id="ranksConfigList" class="config-list"></div>
+            </div>
+
+            <div class="config-panel">
+              <h4>Bereiche / Ranggruppen (Zeile 1 &amp; Trennbalken)</h4>
+              <p class="hint-text">Die Sektionen der Mitarbeiterliste (Leaderschaft, High Command, Command, Officer, Member Status).</p>
+              <div class="add-inline-bar">
+                <input type="text" id="newCatName" placeholder="Bereichsname" />
+                <button type="button" class="color-swatch-btn" id="newCatBg" data-color="#0b5394" title="Balkenfarbe wählen"></button>
+                <button type="button" class="color-swatch-btn" id="newCatFg" data-color="#ffffff" title="Textfarbe wählen"></button>
+                <button type="button" id="addCatBtn" class="btn btn-primary btn-sm">＋ Bereich</button>
+              </div>
+              <div id="catsConfigList" class="config-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Training / Module Columns -->
+        <div id="tabModules" class="tab-pane hidden">
+          <div class="config-panel">
+            <h4>Ausbildungs- &amp; Modul-Spalten (Checkboxen rechts)</h4>
+            <p class="hint-text">Hier kannst du neue Checkbox-Spalten hinzufügen, umbenennen, umsortieren oder entfernen (GA, SRS, IMS, SG, EHK...).</p>
+            <div class="add-inline-bar">
+              <input type="text" id="newModShort" placeholder="Kürzel (z.B. HSU)" style="max-width:130px" />
+              <input type="text" id="newModDesc" placeholder="Beschreibung / Tooltip (z.B. High Speed Unit)" />
+              <button type="button" id="addModuleBtn" class="btn btn-primary btn-sm">＋ Spalte hinzufügen</button>
+            </div>
+            <div id="modulesConfigList" class="config-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 4: General Settings -->
+        <div id="tabGeneral" class="tab-pane hidden">
+          <div class="config-panel" style="max-width: 600px;">
+            <h4>Header, Titel &amp; Logo anpassen</h4>
+            <div class="form-group" style="margin-bottom:12px;">
+              <label for="cfgTitle">Haupttitel</label>
+              <input type="text" id="cfgTitle" value="LSPD" />
+            </div>
+            <div class="form-group" style="margin-bottom:12px;">
+              <label for="cfgSubtitle">Untertitel</label>
+              <input type="text" id="cfgSubtitle" value="Mitarbeiterliste" />
+            </div>
+            <div class="form-group" style="margin-bottom:12px;">
+              <label for="cfgMausText">Mausparkplatz-Beschriftung</label>
+              <input type="text" id="cfgMausText" value="Mausparkplatz" />
+            </div>
+            <div class="form-group" style="margin-bottom:16px;">
+              <label>Eigenes Wappen / Logo hochladen (optional)</label>
+              <div class="input-with-btn">
+                <input type="file" id="cfgLogoUpload" accept="image/*" />
+                <button type="button" id="resetLogoBtn" class="btn btn-secondary btn-sm">Standard-LSPD-Wappen</button>
+              </div>
+            </div>
+            <button type="button" id="saveGeneralCfgBtn" class="btn btn-primary">💾 Allgemeine Einstellungen speichern</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div></div>
+        <button type="button" class="btn btn-primary" data-close-modal="configModal">Fertig</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Modern Dark Color Picker Popover -->
+  <div id="colorPickerPopover" class="cp-popover hidden" role="dialog" aria-label="Farbwähler">
+    <div class="cp-sat-area" id="cpSatArea">
+      <div class="cp-sat-white"></div>
+      <div class="cp-sat-black"></div>
+      <div class="cp-sat-cursor" id="cpSatCursor"></div>
+    </div>
+
+    <div class="cp-controls-row">
+      <div class="cp-preview-circle" id="cpPreviewCircle"></div>
+      <div class="cp-hue-track" id="cpHueTrack">
+        <div class="cp-hue-thumb" id="cpHueThumb"></div>
+      </div>
+    </div>
+
+    <div class="cp-inputs-row">
+      <div class="cp-field cp-hex-field">
+        <input type="text" id="cpHexInput" maxlength="7" spellcheck="false" autocomplete="off" />
+        <span>HEX</span>
+      </div>
+      <div class="cp-field">
+        <input type="number" id="cpRInput" min="0" max="255" />
+        <span>R</span>
+      </div>
+      <div class="cp-field">
+        <input type="number" id="cpGInput" min="0" max="255" />
+        <span>G</span>
+      </div>
+      <div class="cp-field">
+        <input type="number" id="cpBInput" min="0" max="255" />
+        <span>B</span>
+      </div>
+    </div>
+
+    <div class="cp-presets-header">LSPD Schnellfarben</div>
+    <div class="cp-presets-grid" id="cpPresetsGrid"></div>
+  </div>
+
+  <!-- Custom Modern Dark Confirm / Prompt / Alert Dialog -->
+  <div id="customDialogModal" class="modal-backdrop dialog-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="dialog-card">
+      <div class="dialog-top">
+        <div id="dialogIconWrap" class="dialog-icon-wrap danger">🗑</div>
+        <div class="dialog-text-wrap">
+          <h4 id="dialogTitle">Bestätigung erforderlich</h4>
+          <p id="dialogMessage"></p>
+        </div>
+      </div>
+      <div id="dialogInputWrap" class="dialog-input-wrap hidden">
+        <input type="text" id="dialogPromptInput" autocomplete="off" />
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="dialogCancelBtn" class="btn btn-secondary">Abbrechen</button>
+        <button type="button" id="dialogConfirmBtn" class="btn btn-danger">Entfernen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login / Account Activation Modal -->
+  <div id="authModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <h3 id="authModalTitle">🔒 Mitarbeiter- / Admin-Anmeldung</h3>
+        <button class="modal-close" data-close-modal="authModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Cloud Auth Tabs (Anmelden vs. Erstmalig Passwort setzen) -->
+        <div id="cloudAuthModeSwitch" class="auth-mode-switch hidden">
+          <button type="button" class="auth-mode-tab active" data-auth-mode="signin">Anmelden</button>
+          <button type="button" class="auth-mode-tab" data-auth-mode="signup">Konto aktivieren (Neu)</button>
+        </div>
+
+        <p id="authModalHint" class="hint-text">
+          Melde dich mit deinem vom Admin freigegebenen Zugang an, um Mitarbeiter und Dienstnummern bearbeiten zu können. Ohne Anmeldung ist die Seite im <strong>Nur-Ansicht-Modus</strong>.
+        </p>
+
+        <form id="authForm" class="auth-form">
+          <div class="form-group">
+            <label id="authIdentLabel" for="authIdentifier">E-Mail / Benutzername</label>
+            <input type="text" id="authIdentifier" placeholder="z.B. name@lspd.de" required autocomplete="username" />
+          </div>
+          <div class="form-group">
+            <label for="authPassword">Passwort / Zugangscode</label>
+            <input type="password" id="authPassword" placeholder="••••••••" required autocomplete="current-password" />
+          </div>
+          <div id="authErrorBox" class="auth-error-box hidden"></div>
+          <div class="dialog-actions" style="margin-top:6px;">
+            <button type="button" class="btn btn-secondary" data-close-modal="authModal">Als Zuschauer bleiben</button>
+            <button type="submit" id="authSubmitBtn" class="btn btn-primary">🔓 Anmelden</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Access Management & GitHub Pages Cloud Setup Modal -->
+  <div id="accessModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <h3>👥 Zugriffsverwaltung &amp; GitHub Pages Live-Speicherung</h3>
+        <button class="modal-close" data-close-modal="accessModal">✕</button>
+      </div>
+
+      <div class="config-tabs">
+        <button class="config-tab active" data-access-tab="accTabUsers">👥 Benutzer &amp; Rollen verwalten</button>
+        <button class="config-tab" data-access-tab="accTabCloud">☁️ GitHub Pages &amp; Cloud-Datenbank</button>
+      </div>
+
+      <div class="modal-body config-body">
+        <!-- TAB 1: User & Role Management -->
+        <div id="accTabUsers" class="access-pane active">
+          <!-- Role Simulator / Current Session Bar -->
+          <div class="access-status-banner">
+            <div class="access-status-info">
+              <strong id="accessCurrentModeTitle">Aktueller Modus: Lokale Vorschau</strong>
+              <p id="accessCurrentModeDesc">Du bist als <strong>Admin</strong> angemeldet. Nicht angemeldete Besucher sehen die Seite ausschließlich im schreibgeschützten <strong>Nur-Ansicht-Modus</strong>.</p>
+            </div>
+            <div id="localPreviewSwitcher" class="role-preview-switcher">
+              <span class="preview-label">Ansicht testen als:</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-preview-role="admin">👑 Admin</button>
+              <button type="button" class="btn btn-sm btn-secondary" data-preview-role="editor">✏️ Bearbeiter</button>
+              <button type="button" class="btn btn-sm btn-secondary" data-preview-role="viewer">👁 Besucher (Nur Lesen)</button>
+            </div>
+          </div>
+
+          <div class="two-col-config">
+            <!-- Left: Grant Access to Editors / Admins -->
+            <div class="config-panel">
+              <h4>Freigegebene Bearbeiter &amp; Admins</h4>
+              <p class="hint-text" id="addUserHintText">
+                Füge hier Personen hinzu, die das Mitarbeiterverzeichnis und Dienstnummernsystem bearbeiten dürfen. Alle anderen Besucher können die Seite nur anschauen.
+              </p>
+
+              <div class="add-inline-bar">
+                <input type="text" id="newAccIdent" placeholder="E-Mail / Benutzername" style="min-width:150px" />
+                <input type="text" id="newAccName" placeholder="Anzeigename (z.B. HR-Leitung)" style="min-width:130px" />
+                <input type="text" id="newAccPass" placeholder="Zugangscode (Lokal)" style="min-width:120px" />
+                <select id="newAccRole" style="max-width:135px">
+                  <option value="editor">✏️ Bearbeiter</option>
+                  <option value="admin">👑 Admin</option>
+                </select>
+                <button type="button" id="addAccessUserBtn" class="btn btn-primary btn-sm">＋ Freischalten</button>
+              </div>
+
+              <div id="accessUsersList" class="config-list"></div>
+            </div>
+
+            <!-- Right: Role Capabilities Overview & First-Admin Claim -->
+            <div class="config-panel">
+              <h4>Rechte-Übersicht</h4>
+              <div class="roles-explainer-stack">
+                <div class="role-explain-card">
+                  <div class="role-explain-head"><span class="role-status-badge role-admin">👑 Admin</span></div>
+                  <p>Voller Zugriff: Darf Mitarbeiter, Dienstnummern, Ausbildungen, Ränge/Abteilungen bearbeiten <strong>und</strong> neuen Personen Bearbeitungsrechte geben oder entziehen.</p>
+                </div>
+                <div class="role-explain-card">
+                  <div class="role-explain-head"><span class="role-status-badge role-editor">✏️ Bearbeiter</span></div>
+                  <p>Darf Mitarbeiter hinzufügen/bearbeiten/löschen, Ausbildungen abhaken und Dienstnummern zuweisen. Optional kann das Bearbeiten von Struktur/Rängen erlaubt werden.</p>
+                </div>
+                <div class="role-explain-card">
+                  <div class="role-explain-head"><span class="role-status-badge role-viewer">👁 Besucher (Standard)</span></div>
+                  <p>Jeder mit dem Link ohne Freigabe: Sieht immer live die aktuelle Mitarbeiterliste &amp; Dienstnummern, kann suchen und filtern, aber <strong>nichts verändern oder löschen</strong>.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: GitHub Pages & Supabase Live Database Setup -->
+        <div id="accTabCloud" class="access-pane hidden">
+          <div class="cloud-info-callout">
+            <h4>Wichtig zu GitHub Pages: Wie werden Änderungen für alle gespeichert?</h4>
+            <p>
+              <strong>GitHub Pages allein</strong> hostet nur statische Dateien (HTML/CSS/JS) und besitzt keinen eigenen Datenbank-Server. Ohne Cloud-Datenbank würden Änderungen nur im eigenen Browser (<code>localStorage</code>) liegen.
+              <br />
+              Damit <strong>jeder mit deinem GitHub-Pages-Link immer sofort die aktualisierte Liste sieht</strong> und die <strong>Admin-/Bearbeiter-Rechte echt geschützt</strong> sind, ist diese Seite direkt für eine kostenlose <strong>Supabase Cloud-Datenbank (Echtzeit-Sync)</strong> vorbereitet:
+            </p>
+          </div>
+
+          <div class="two-col-config">
+            <div class="config-panel">
+              <h4>Schritt 1: Kostenlose Supabase-Datenbank anlegen (2 Min.)</h4>
+              <ol class="setup-steps-list">
+                <li>Erstelle auf <strong>supabase.com</strong> ein kostenloses Projekt (Region z. B. <em>Frankfurt</em>) und deaktiviere optional unter <em>Authentication → Providers → Email</em> den Punkt „Confirm email“ für sofortigen Login.</li>
+                <li>Öffne in Supabase links den <strong>SQL Editor</strong>, klicke unten auf <strong>„📋 SQL-Setup kopieren“</strong>, füge den Code ein und klicke auf <strong>Run</strong>.</li>
+                <li>Kopiere aus Supabase unter <em>Project Settings → Data API / API Keys</em> deine <strong>Project URL</strong> und deinen öffentlichen <strong>anon / public Key</strong> hier rechts hinein.</li>
+              </ol>
+              <div class="btn-group-inline" style="margin-top:4px;">
+                <button type="button" id="copySqlSetupBtn" class="btn btn-primary btn-sm">📋 SQL-Setup-Code kopieren</button>
+                <button type="button" id="toggleSqlPreviewBtn" class="btn btn-secondary btn-sm">SQL anzeigen</button>
+              </div>
+              <pre id="sqlSetupPreview" class="sql-code-box hidden"></pre>
+            </div>
+
+            <div class="config-panel">
+              <h4>Schritt 2: Verbinden &amp; für GitHub Pages speichern</h4>
+              <div class="form-group">
+                <label for="cfgSupabaseUrl">Supabase Project URL</label>
+                <input type="text" id="cfgSupabaseUrl" placeholder="https://deinprojekt.supabase.co" />
+              </div>
+              <div class="form-group">
+                <label for="cfgSupabaseKey">Supabase Anon / Public Key</label>
+                <input type="text" id="cfgSupabaseKey" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." />
+              </div>
+              <div id="cloudConnStatusBox" class="cloud-conn-status">Status: Lokaler Modus (noch keine Cloud-URL hinterlegt)</div>
+
+              <div class="btn-group-inline" style="flex-wrap:wrap;margin-top:4px;">
+                <button type="button" id="connectCloudBtn" class="btn btn-primary btn-sm">☁️ Jetzt verbinden &amp; testen</button>
+                <button type="button" id="downloadCloudConfigBtn" class="btn btn-secondary btn-sm">📥 Fertige cloud-config.js herunterladen</button>
+                <button type="button" id="disconnectCloudBtn" class="btn btn-secondary btn-sm">Trennen (Lokal)</button>
+              </div>
+              <p class="hint-text" style="margin-top:4px;">
+                <strong>Für GitHub Pages:</strong> Ersetze die Datei <code>cloud-config.js</code> in deinem Ordner durch die heruntergeladene Datei und lade alle 4 Dateien (<code>index.html</code>, <code>styles.css</code>, <code>app.js</code>, <code>cloud-config.js</code>) in dein GitHub-Repository hoch. Danach meldest du dich einmal über <strong>🔒 Login → Konto aktivieren</strong> als erster Admin an!
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div></div>
+        <button type="button" class="btn btn-primary" data-close-modal="accessModal">Fertig</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="cloud-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
