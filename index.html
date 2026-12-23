@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LSPD Mitarbeiterliste</title>
+  <link rel="icon" type="image/png" href="logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -14,52 +15,7 @@
   <header class="top-banner">
     <div class="banner-left">
       <div class="seal-wrapper" id="sealWrapper" title="Logo ändern in Einstellungen">
-        <!-- Detailed LSPD Vector Emblem -->
-        <svg id="defaultSealSvg" class="lspd-seal" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <radialGradient id="sealBlue" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="#24477a" />
-              <stop offset="75%" stop-color="#13294b" />
-              <stop offset="100%" stop-color="#0b1930" />
-            </radialGradient>
-            <linearGradient id="sealGold" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#f6d878" />
-              <stop offset="50%" stop-color="#c99b2e" />
-              <stop offset="100%" stop-color="#8e6814" />
-            </linearGradient>
-          </defs>
-          <circle cx="60" cy="60" r="57" fill="url(#sealBlue)" stroke="url(#sealGold)" stroke-width="3.5" />
-          <circle cx="60" cy="60" r="51" fill="none" stroke="url(#sealGold)" stroke-width="1.2" stroke-dasharray="2.5 2" />
-          <circle cx="60" cy="60" r="39" fill="#183561" stroke="url(#sealGold)" stroke-width="2" />
-          <!-- Starburst rays -->
-          <g stroke="url(#sealGold)" stroke-width="1.1" opacity="0.65">
-            <line x1="60" y1="24" x2="60" y2="96" />
-            <line x1="24" y1="60" x2="96" y2="60" />
-            <line x1="35" y1="35" x2="85" y2="85" />
-            <line x1="85" y1="35" x2="35" y2="85" />
-          </g>
-          <!-- Central Shield & Eagle -->
-          <path d="M44 43 C52 38, 68 38, 76 43 L74 66 C72 76, 60 83, 60 83 C60 83, 48 76, 46 66 Z" fill="url(#sealGold)" stroke="#fff" stroke-width="1" />
-          <path d="M47 46 C53 42, 67 42, 73 46 L71 65 C69 73, 60 79, 60 79 C60 79, 51 73, 49 65 Z" fill="#173766" />
-          <!-- Stripes on shield -->
-          <rect x="51" y="57" width="3.5" height="15" fill="#b80000" />
-          <rect x="56" y="57" width="3.5" height="17" fill="#ffffff" />
-          <rect x="61" y="57" width="3.5" height="17" fill="#b80000" />
-          <rect x="66" y="57" width="3.5" height="15" fill="#ffffff" />
-          <rect x="49" y="46" width="22" height="11" fill="#0d264c" />
-          <!-- Eagle Wings -->
-          <path d="M36 47 Q48 41 60 47 Q72 41 84 47 Q76 54 60 51 Q44 54 36 47 Z" fill="url(#sealGold)" />
-          <circle cx="60" cy="43" r="3.5" fill="#ffffff" />
-          <!-- Curved Text -->
-          <path id="topArc" d="M 17,60 A 43,43 0 1,1 103,60" fill="none" />
-          <path id="botArc" d="M 105,62 A 45,45 0 1,1 15,62" fill="none" />
-          <text font-size="7.2" font-weight="700" fill="#f3d678" letter-spacing="1.4" font-family="Segoe UI, Arial, sans-serif">
-            <textPath href="#topArc" startOffset="50%" text-anchor="middle">LOS SANTOS</textPath>
-          </text>
-          <text font-size="6.4" font-weight="700" fill="#f3d678" letter-spacing="1" font-family="Segoe UI, Arial, sans-serif">
-            <textPath href="#botArc" startOffset="50%" text-anchor="middle">POLICE DEPARTMENT</textPath>
-          </text>
-        </svg>
+        <img id="defaultSealSvg" src="logo.png" class="lspd-seal" alt="Los Santos Police Department Wappen" />
         <img id="customLogoImg" class="lspd-seal hidden" alt="Logo" />
       </div>
       <div class="banner-titles">
@@ -84,6 +40,10 @@
         <button type="button" class="view-tab-btn" id="tabBtnArchive" data-switch-view="archive">
           <span>🗄️</span> Archiv
           <span class="tab-badge" id="navArchiveCount">0</span>
+        </button>
+        <button type="button" class="view-tab-btn hidden" id="tabBtnLogs" data-switch-view="logs" title="Audit-Protokoll aller Aktionen (Nur für Admins sichtbar)">
+          <span>📜</span> Logs
+          <span class="tab-badge tab-badge-gold" id="navLogsCount">0</span>
         </button>
       </nav>
     </div>
@@ -292,6 +252,63 @@
             </tr>
           </thead>
           <tbody id="archiveTbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- VIEW 4: ADMIN-ONLY AUDIT-LOGGING BEREICH -->
+  <div id="logsViewContainer" class="archive-view-wrapper view-inactive">
+    <section class="dn-hero-bar logs-hero-bar">
+      <div class="dn-hero-left">
+        <div class="dn-hero-titles">
+          <span class="dn-eyebrow">👑 NUR FÜR ADMINS EINSEHBAR • SICHERHEITS- &amp; ÄNDERUNGSPROTOKOLL</span>
+          <h3>Audit-Logs – Protokoll aller Aktionen</h3>
+          <p class="dn-hint">
+            Hier wird <strong>jede Aktion</strong> auf der Seite mit sekundengenauem Zeitstempel, ausführendem Benutzer, Bereich und Vorher-/Nachher-Details aufgezeichnet. Bearbeiter und Besucher haben <strong>keinen Zugriff</strong> auf diesen Bereich.
+          </p>
+        </div>
+        <div class="logs-filter-pills" id="logsCategoryPills">
+          <button type="button" class="log-filter-pill active" data-log-cat="all">Alle (<span id="logCntAll">0</span>)</button>
+          <button type="button" class="log-filter-pill" data-log-cat="employee">👤 Mitarbeiter</button>
+          <button type="button" class="log-filter-pill" data-log-cat="dn">🔢 Dienstnummern</button>
+          <button type="button" class="log-filter-pill" data-log-cat="training">🎓 Ausbildungen</button>
+          <button type="button" class="log-filter-pill" data-log-cat="archive">🗄️ Archiv</button>
+          <button type="button" class="log-filter-pill" data-log-cat="structure">⚙ Struktur</button>
+          <button type="button" class="log-filter-pill" data-log-cat="access">👥 Zugriff &amp; Login</button>
+          <button type="button" class="log-filter-pill" data-log-cat="system">💾 System &amp; Daten</button>
+        </div>
+      </div>
+
+      <div class="dn-hero-right" style="align-items:center;">
+        <div class="search-box dn-search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="logsSearchInput" placeholder="Logs durchsuchen (Nutzer, Name, Aktion, Details)..." autocomplete="off" />
+          <button id="logsClearSearchBtn" class="icon-btn hidden" title="Suche leeren">✕</button>
+        </div>
+        <button type="button" id="exportLogsCsvBtn" class="btn btn-secondary btn-sm" title="Audit-Logs als CSV / Excel exportieren">
+          📊 Logs-CSV
+        </button>
+        <button type="button" id="clearLogsBtn" class="btn btn-danger btn-sm" title="Protokoll leeren (Nur Admin)">
+          🗑 Logs leeren
+        </button>
+      </div>
+    </section>
+
+    <section class="archive-table-card">
+      <div class="archive-table-scroll">
+        <table class="archive-table logs-table" id="logsTable">
+          <thead>
+            <tr>
+              <th style="width:165px;">Zeitpunkt</th>
+              <th style="width:195px;">Ausgeführt von</th>
+              <th style="width:145px;">Kategorie</th>
+              <th style="width:215px;">Aktion</th>
+              <th style="width:190px;">Betroffenes Ziel</th>
+              <th>Details / Änderung (Vorher → Nachher)</th>
+            </tr>
+          </thead>
+          <tbody id="logsTbody"></tbody>
         </table>
       </div>
     </section>

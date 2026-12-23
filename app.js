@@ -175,6 +175,8 @@
   const LOCAL_USERS_KEY = 'lspd_local_users_v1';
   const LOCAL_SESSION_KEY = 'lspd_local_session_v1';
   const CLOUD_CFG_STORAGE_KEY = 'lspd_cloud_cfg_v1';
+  const AUDIT_LOGS_KEY = 'lspd_audit_logs_v1';
+  const MAX_AUDIT_LOGS = 2000;
 
   const SUPABASE_SETUP_SQL = `-- =====================================================================
 -- LSPD Mitarbeiterliste & Dienstnummern - Supabase Setup (Echtzeit & RLS)
@@ -193,6 +195,20 @@ create table if not exists public.lspd_permissions (
   display_name text default '',
   role text not null check (role in ('admin', 'editor')),
   can_edit_structure boolean not null default false,
+  created_at timestamptz default now()
+);
+
+-- Separate Audit-Logs Tabelle (Schreiben: Bearbeiter & Admins | Lesen/Loeschen: NUR Admins!)
+create table if not exists public.lspd_logs (
+  id uuid primary key default gen_random_uuid(),
+  ts text not null,
+  actor_name text default '',
+  actor_ident text default '',
+  actor_role text default 'editor',
+  category text not null,
+  action text not null,
+  target text default '',
+  details text default '',
   created_at timestamptz default now()
 );
 
@@ -231,6 +247,7 @@ $$;
 
 alter table public.lspd_state enable row level security;
 alter table public.lspd_permissions enable row level security;
+alter table public.lspd_logs enable row level security;
 
 drop policy if exists "Jeder darf Liste lesen" on public.lspd_state;
 create policy "Jeder darf Liste lesen" on public.lspd_state for select using (true);
@@ -247,6 +264,18 @@ drop policy if exists "Admins verwalten Zugriffe" on public.lspd_permissions;
 create policy "Admins verwalten Zugriffe" on public.lspd_permissions for all
   using (public.is_lspd_admin()) with check (public.is_lspd_admin());
 
+drop policy if exists "Bearbeiter schreiben Logs" on public.lspd_logs;
+create policy "Bearbeiter schreiben Logs" on public.lspd_logs for insert
+  with check (public.can_edit_lspd());
+
+drop policy if exists "Nur Admins lesen Logs" on public.lspd_logs;
+create policy "Nur Admins lesen Logs" on public.lspd_logs for select
+  using (public.is_lspd_admin());
+
+drop policy if exists "Nur Admins loeschen Logs" on public.lspd_logs;
+create policy "Nur Admins loeschen Logs" on public.lspd_logs for delete
+  using (public.is_lspd_admin());
+
 do $$
 begin
   if not exists (
@@ -255,20 +284,30 @@ begin
   ) then
     alter publication supabase_realtime add table public.lspd_state;
   end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'lspd_logs'
+  ) then
+    alter publication supabase_realtime add table public.lspd_logs;
+  end if;
 end $$;`;
 
   let state = loadState();
-  let activeView = 'roster'; // 'roster' | 'dn' | 'archive'
+  let auditLogs = loadLocalAuditLogs();
+  let activeView = 'roster'; // 'roster' | 'dn' | 'archive' | 'logs'
   let dnLayoutMode = 'side'; // 'side' | 'grid'
   let dnMatrixVisible = true;
   let dnSearchQuery = '';
   let archiveSearchQuery = '';
+  let logsSearchQuery = '';
+  let logsCategoryFilter = 'all';
   let activeFilter = null; // { type: 'category'|'statDept', id: string, label: string }
   let searchQuery = '';
 
   // Auth, Permissions & Cloud State
   let supabaseClient = null;
   let supabaseChannel = null;
+  let supabaseLogsChannel = null;
   let cloudSaveTimer = null;
   let ignoreNextRealtimeTs = '';
   let cloudPermissionsCache = [];
@@ -315,6 +354,85 @@ end $$;`;
   }
 
   let localUsers = loadLocalUsers();
+  let colorLogTimers = {};
+
+  function loadLocalAuditLogs() {
+    try {
+      const raw = localStorage.getItem(AUDIT_LOGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  function saveLocalAuditLogs() {
+    try {
+      if (auditLogs.length > MAX_AUDIT_LOGS) {
+        auditLogs.length = MAX_AUDIT_LOGS;
+      }
+      localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify(auditLogs));
+    } catch (e) {}
+  }
+
+  function fullTimestampString() {
+    const d = new Date();
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${dd}.${mm}.${yyyy}, ${hh}:${mi}:${ss}`;
+  }
+
+  function logAction(category, action, target, details, actorOverride) {
+    const entry = {
+      id: 'log_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+      ts: fullTimestampString(),
+      actorName: actorOverride?.name || currentSession.displayName || currentSession.ident || 'System',
+      actorIdent: actorOverride?.ident || currentSession.ident || '',
+      actorRole: actorOverride?.role || currentSession.role || 'admin',
+      category: category || 'system',
+      action: action || 'Aktion',
+      target: target || '—',
+      details: details || '—'
+    };
+
+    auditLogs.unshift(entry);
+    saveLocalAuditLogs();
+
+    if (supabaseClient && currentSession.isCloud && canEditRoster()) {
+      supabaseClient
+        .from('lspd_logs')
+        .insert({
+          ts: entry.ts,
+          actor_name: entry.actorName,
+          actor_ident: entry.actorIdent,
+          actor_role: entry.actorRole,
+          category: entry.category,
+          action: entry.action,
+          target: entry.target,
+          details: entry.details
+        })
+        .then(({ error }) => {
+          if (error) console.warn('Cloud audit log insert warning:', error.message);
+        });
+    }
+
+    renderNavBadges();
+    if (isAdminUser() && activeView === 'logs') {
+      renderLogsView();
+    }
+  }
+
+  function logDebouncedColorChange(key, category, action, target, hex) {
+    if (colorLogTimers[key]) clearTimeout(colorLogTimers[key]);
+    colorLogTimers[key] = setTimeout(() => {
+      logAction(category, action, target, `Neue Farbe: ${String(hex).toUpperCase()}`);
+    }, 650);
+  }
 
   function loadState() {
     try {
@@ -1009,6 +1127,7 @@ end $$;`;
     renderDnSystem();
     syncDnInputsReadOnly();
     renderArchiveView();
+    renderLogsView();
   }
 
   function applyPermissionsUi() {
@@ -1040,6 +1159,13 @@ end $$;`;
 
     const clearArchBtn = document.getElementById('clearArchiveBtn');
     if (clearArchBtn) clearArchBtn.classList.toggle('hidden', !admin);
+
+    // Strictly hide Logs tab & force exit from Logs view if current user is NOT an Admin
+    const tabBtnLogs = document.getElementById('tabBtnLogs');
+    if (tabBtnLogs) tabBtnLogs.classList.toggle('hidden', !admin);
+    if (!admin && activeView === 'logs') {
+      switchMainView('roster');
+    }
 
     // Role Badge & Auth Action Button
     const badge = document.getElementById('roleStatusBadge');
@@ -1079,9 +1205,11 @@ end $$;`;
     const rosterCountEl = document.getElementById('navRosterCount');
     const dnCountEl = document.getElementById('navDnCount');
     const archCountEl = document.getElementById('navArchiveCount');
+    const logsCountEl = document.getElementById('navLogsCount');
     if (rosterCountEl) rosterCountEl.textContent = String(state.employees.length);
     if (dnCountEl) dnCountEl.textContent = `${getTakenDnCount()} / ${MAX_DN}`;
     if (archCountEl) archCountEl.textContent = String((state.archivedEmployees || []).length);
+    if (logsCountEl) logsCountEl.textContent = isAdminUser() ? String(auditLogs.length) : '0';
   }
 
   function renderHeader() {
@@ -1369,19 +1497,25 @@ end $$;`;
   let lastRenderedDnSnapshot = {};
 
   function switchMainView(viewName) {
-    const nextView = (viewName === 'dn' || viewName === 'archive') ? viewName : 'roster';
+    let nextView = (viewName === 'dn' || viewName === 'archive' || viewName === 'logs') ? viewName : 'roster';
+    // Prevent non-admins from ever switching into Logs view
+    if (nextView === 'logs' && !isAdminUser()) {
+      nextView = 'roster';
+    }
     if (activeView === nextView) return;
     activeView = nextView;
 
     const views = {
       roster: document.getElementById('rosterViewContainer'),
       dn: document.getElementById('dnViewContainer'),
-      archive: document.getElementById('archiveViewContainer')
+      archive: document.getElementById('archiveViewContainer'),
+      logs: document.getElementById('logsViewContainer')
     };
 
     document.getElementById('tabBtnRoster')?.classList.toggle('active', activeView === 'roster');
     document.getElementById('tabBtnDn')?.classList.toggle('active', activeView === 'dn');
     document.getElementById('tabBtnArchive')?.classList.toggle('active', activeView === 'archive');
+    document.getElementById('tabBtnLogs')?.classList.toggle('active', activeView === 'logs');
 
     Object.entries(views).forEach(([key, el]) => {
       if (!el) return;
@@ -1397,6 +1531,10 @@ end $$;`;
       }
     });
 
+    if (activeView === 'logs') {
+      renderLogsView();
+    }
+
     // Keep top search bar in place so header buttons never jump horizontally
     const topSearchInput = document.getElementById('searchInput');
     if (topSearchInput) {
@@ -1406,6 +1544,9 @@ end $$;`;
       } else if (activeView === 'archive') {
         topSearchInput.placeholder = 'Archiv durchsuchen (Name, ID, DN, Rang)...';
         topSearchInput.value = archiveSearchQuery;
+      } else if (activeView === 'logs') {
+        topSearchInput.placeholder = 'Logs durchsuchen (Nutzer, Name, Aktion, Details)...';
+        topSearchInput.value = logsSearchQuery;
       } else {
         topSearchInput.placeholder = 'Suche (Name, DN, Passnr., Rang, Abt.)...';
         topSearchInput.value = searchQuery;
@@ -1414,6 +1555,81 @@ end $$;`;
     }
 
     closePopover();
+  }
+
+  /* ------------------------------------------------------------------------
+     Admin-Only Audit-Logs Rendering
+     ------------------------------------------------------------------------ */
+  const LOG_CATEGORY_META = {
+    employee:  { cls: 'log-cat-employee',  label: '👤 Mitarbeiter' },
+    dn:        { cls: 'log-cat-dn',        label: '🔢 Dienstnummern' },
+    training:  { cls: 'log-cat-training',  label: '🎓 Ausbildungen' },
+    archive:   { cls: 'log-cat-archive',   label: '🗄️ Archiv' },
+    structure: { cls: 'log-cat-structure', label: '⚙ Struktur' },
+    access:    { cls: 'log-cat-access',    label: '👥 Zugriff & Login' },
+    system:    { cls: 'log-cat-system',    label: '💾 System & Daten' }
+  };
+
+  function renderLogsView() {
+    const tbody = document.getElementById('logsTbody');
+    const cntAllEl = document.getElementById('logCntAll');
+    if (!tbody) return;
+
+    // Security guarantee: never leave log entries in the DOM when not Admin
+    if (!isAdminUser()) {
+      tbody.innerHTML = '';
+      if (cntAllEl) cntAllEl.textContent = '0';
+      return;
+    }
+
+    if (cntAllEl) cntAllEl.textContent = String(auditLogs.length);
+
+    const q = (logsSearchQuery || '').toLowerCase();
+    const filtered = auditLogs.filter(item => {
+      if (logsCategoryFilter !== 'all' && item.category !== logsCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = [
+        item.ts,
+        item.actorName,
+        item.actorIdent,
+        item.action,
+        item.target,
+        item.details,
+        LOG_CATEGORY_META[item.category]?.label || item.category
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
+      const emptyMsg = auditLogs.length === 0
+        ? 'Noch keine protokollierten Aktionen vorhanden. Jede Änderung an Mitarbeitern, Dienstnummern, Ausbildungen, Struktur oder Zugriffen erscheint sofort hier.'
+        : 'Keine Log-Einträge für den aktuellen Filter gefunden.';
+      tbody.innerHTML = `<tr class="archive-empty-row"><td colspan="6">${emptyMsg}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(item => {
+      const catMeta = LOG_CATEGORY_META[item.category] || LOG_CATEGORY_META.system;
+      const roleCls = item.actorRole === 'admin' ? 'is-admin' : (item.actorRole === 'editor' ? 'is-editor' : '');
+      const roleLbl = item.actorRole === 'admin' ? '👑 Admin' : (item.actorRole === 'editor' ? '✏️ Bearbeiter' : 'Nutzer');
+      return `
+        <tr>
+          <td><span class="log-ts">${escapeHtml(item.ts)}</span></td>
+          <td>
+            <div class="log-actor-wrap">
+              <span class="log-actor-name">${escapeHtml(item.actorName || 'Unbekannt')}</span>
+              <span class="log-actor-role ${roleCls}">${roleLbl}</span>
+            </div>
+          </td>
+          <td><span class="log-cat-badge ${catMeta.cls}">${catMeta.label}</span></td>
+          <td><span class="log-action-title">${escapeHtml(item.action)}</span></td>
+          <td><span class="log-target-chip">${escapeHtml(item.target || '—')}</span></td>
+          <td><span class="log-details-text">${escapeHtml(item.details || '—')}</span></td>
+        </tr>
+      `;
+    }).join('');
   }
 
   /* ------------------------------------------------------------------------
@@ -1533,6 +1749,12 @@ end $$;`;
 
     removeEmployeeFromDnSystem(emp);
     state.employees = state.employees.filter(x => x.id !== emp.id);
+    logAction(
+      'archive',
+      'Mitarbeiter entfernt & archiviert',
+      `${emp.name} (ID: ${emp.passport || '—'})`,
+      `Ehem. DN: ${emp.dn || '—'} • Rang: ${emp.rank || '—'} • Grund: ${snap.reason}`
+    );
     saveState();
     if (closeEmpModalAfter) {
       employeeModal.classList.add('hidden');
@@ -1916,7 +2138,13 @@ end $$;`;
     if (!newId) {
       if (prevSlot && prevSlot.manualName && prevSlot.name) {
         state.dnSlots[num] = { id: '', name: prevSlot.name, manualName: true };
+        if (prevSlot.id) {
+          logAction('dn', 'Dienstnummer-ID entfernt', formatDnLabel(num), `ID ${prevSlot.id} entfernt (Manueller Name „${prevSlot.name}“ beibehalten)`);
+        }
       } else {
+        if (isDnSlotTaken(prevSlot)) {
+          logAction('dn', 'Dienstnummer freigegeben', formatDnLabel(num), `Vorher: ${prevSlot.name || '—'} (ID: ${prevSlot.id || '—'})`);
+        }
         delete state.dnSlots[num];
         const row = document.getElementById('dnRow_' + num);
         const nameInp = row?.querySelector('.dn-input-name');
@@ -1925,7 +2153,6 @@ end $$;`;
     } else {
       const emp = findEmployeeByPassport(newId);
       if (emp) {
-        // Free any other DN slot previously assigned to this employee
         for (let i = 1; i <= MAX_DN; i++) {
           if (i === num) continue;
           const sl = state.dnSlots[i];
@@ -1947,10 +2174,10 @@ end $$;`;
         const nameInp = row?.querySelector('.dn-input-name');
         if (nameInp) nameInp.value = emp.name;
         if (!alreadySame) {
+          logAction('dn', 'Dienstnummer per ID zugewiesen', formatDnLabel(num), `${emp.name} (ID: ${emp.passport})`);
           showToast(`${formatDnLabel(num)} → ${emp.name} (ID: ${emp.passport}) zugewiesen`);
         }
       } else {
-        // Manual ID not found in directory yet -> still mark red & keep any typed name
         const row = document.getElementById('dnRow_' + num);
         const curTypedName = row?.querySelector('.dn-input-name')?.value.trim() || '';
         const keepName = (prevSlot && prevSlot.manualName) ? prevSlot.name : curTypedName;
@@ -1959,6 +2186,9 @@ end $$;`;
           name: keepName,
           manualName: Boolean(keepName)
         };
+        if (!prevSlot || prevSlot.id !== newId) {
+          logAction('dn', 'Dienstnummer manuell belegt (ID)', formatDnLabel(num), `ID: ${newId}${keepName ? ' • Name: ' + keepName : ''}`);
+        }
       }
     }
 
@@ -1975,14 +2205,18 @@ end $$;`;
     const row = document.getElementById('dnRow_' + num);
     const curId = (row?.querySelector('.dn-input-id')?.value || state.dnSlots[num]?.id || '').trim();
 
+    const prevSlot = state.dnSlots[num];
     if (!newName && !curId) {
-      const prevSlot = state.dnSlots[num];
+      if (isDnSlotTaken(prevSlot)) {
+        logAction('dn', 'Dienstnummer freigegeben', formatDnLabel(num), `Vorher: ${prevSlot?.name || '—'} (ID: ${prevSlot?.id || '—'})`);
+      }
       if (prevSlot?.id) {
         const prevEmp = findEmployeeByPassport(prevSlot.id);
         if (prevEmp && parseDnNumber(prevEmp.dn) === num) prevEmp.dn = '';
       }
       delete state.dnSlots[num];
     } else {
+      const oldName = prevSlot?.name || '';
       state.dnSlots[num] = {
         id: curId,
         name: newName,
@@ -1991,6 +2225,9 @@ end $$;`;
       if (curId) {
         const emp = findEmployeeByPassport(curId);
         if (emp) emp.dn = formatDnNumber(num);
+      }
+      if (oldName !== newName) {
+        logAction('dn', 'Dienstnummer-Name manuell gesetzt', formatDnLabel(num), `${oldName || '—'} → ${newName || '—'}${curId ? ' (ID: ' + curId + ')' : ''}`);
       }
     }
 
@@ -2003,6 +2240,9 @@ end $$;`;
 
   function clearDnSlot(num) {
     const prevSlot = state.dnSlots[num];
+    if (isDnSlotTaken(prevSlot)) {
+      logAction('dn', 'Dienstnummer freigegeben (✕)', formatDnLabel(num), `Vorher: ${prevSlot?.name || '—'}${prevSlot?.id ? ' (ID: ' + prevSlot.id + ')' : ''}`);
+    }
     if (prevSlot?.id) {
       const emp = findEmployeeByPassport(prevSlot.id);
       if (emp && parseDnNumber(emp.dn) === num) {
@@ -2072,13 +2312,26 @@ end $$;`;
       if (finished) return;
       finished = true;
       if (save) {
-        const prevPassport = emp.passport;
-        const prevDn = emp.dn;
-        emp[field] = input.value.trim();
-        if (field === 'passport' || field === 'dn' || field === 'name') {
-          syncEmployeeToDnSystem(emp, prevPassport, prevDn);
+        const nextVal = input.value.trim();
+        if (nextVal !== oldVal) {
+          const fieldLabels = {
+            passport: 'Reisepassnr. (ID)',
+            dn: 'Dienstnummer (DN)',
+            name: 'Name',
+            phone: 'Tel. Nr.',
+            hireDate: 'Einstellung',
+            promoDate: 'Letzte Rangänderung'
+          };
+          const prevPassport = emp.passport;
+          const prevDn = emp.dn;
+          const targetLabel = emp.name || emp.passport || 'Mitarbeiter';
+          emp[field] = nextVal;
+          if (field === 'passport' || field === 'dn' || field === 'name') {
+            syncEmployeeToDnSystem(emp, prevPassport, prevDn);
+          }
+          logAction('employee', `${fieldLabels[field] || field} direkt geändert`, targetLabel, `${oldVal || '—'} → ${emp[field] || '—'}`);
+          saveState();
         }
-        saveState();
       }
       renderAll();
     }
@@ -2141,8 +2394,12 @@ end $$;`;
       if (!opt) return;
       const chosen = opt.getAttribute('data-pick-badge');
       if (!Array.isArray(emp.depts)) emp.depts = ['', '', ''];
-      emp.depts[slot] = chosen;
-      saveState();
+      const oldBadge = emp.depts[slot] || '';
+      if (oldBadge !== chosen) {
+        emp.depts[slot] = chosen;
+        logAction('employee', `Abteilung / Rolle geändert (Slot ${slot + 1})`, emp.name, `${oldBadge || 'Leer'} → ${chosen || 'Leer'}`);
+        saveState();
+      }
       closePopover();
       renderAll();
     });
@@ -2158,9 +2415,12 @@ end $$;`;
           fg: getContrastTextColor(newBg),
           statGroup: guessStatGroup(newName)
         });
+        logAction('structure', 'Neues Abteilungs-Badge erstellt', newName, `Farbe: ${newBg.toUpperCase()}`);
       }
       if (!Array.isArray(emp.depts)) emp.depts = ['', '', ''];
+      const oldBadge = emp.depts[slot] || '';
       emp.depts[slot] = newName;
+      logAction('employee', `Abteilung / Rolle zugewiesen (Slot ${slot + 1})`, emp.name, `${oldBadge || 'Leer'} → ${newName}`);
       saveState();
       closePopover();
       renderAll();
@@ -2211,9 +2471,11 @@ end $$;`;
       const newRank = opt.getAttribute('data-pick-rank');
       const newCat = opt.getAttribute('data-rank-cat');
       if (emp.rank !== newRank) {
+        const oldRank = emp.rank;
         emp.rank = newRank;
         if (newCat) emp.categoryId = newCat;
         emp.promoDate = todayString();
+        logAction('employee', 'Rang geändert', emp.name, `${oldRank || '—'} → ${newRank}`);
         saveState();
         showToast(`${emp.name}: Rang geändert auf ${newRank}`);
       }
@@ -2244,15 +2506,25 @@ end $$;`;
     popover.querySelector('.popover-list').addEventListener('click', e => {
       const opt = e.target.closest('[data-pick-val]');
       if (!opt) return;
-      emp[field] = opt.getAttribute('data-pick-val');
-      saveState();
+      const oldVal = emp[field] || '0/3';
+      const nextVal = opt.getAttribute('data-pick-val');
+      if (oldVal !== nextVal) {
+        emp[field] = nextVal;
+        logAction('employee', `${label} geändert`, emp.name, `${oldVal} → ${nextVal}`);
+        saveState();
+      }
       closePopover();
       renderAll();
     });
 
     const saveCustom = () => {
-      emp[field] = document.getElementById('popCustomCounter').value.trim() || '0/3';
-      saveState();
+      const oldVal = emp[field] || '0/3';
+      const nextVal = document.getElementById('popCustomCounter').value.trim() || '0/3';
+      if (oldVal !== nextVal) {
+        emp[field] = nextVal;
+        logAction('employee', `${label} geändert`, emp.name, `${oldVal} → ${nextVal}`);
+        saveState();
+      }
       closePopover();
       renderAll();
     };
@@ -2466,12 +2738,13 @@ end $$;`;
       row.querySelector('.cfg-badge-name').addEventListener('change', e => {
         const oldName = badge.name;
         const newName = e.target.value.trim();
-        if (!newName) { e.target.value = oldName; return; }
+        if (!newName || newName === oldName) { e.target.value = oldName; return; }
         badge.name = newName;
         chip.textContent = newName;
         state.employees.forEach(emp => {
           emp.depts = (emp.depts || []).map(d => d === oldName ? newName : d);
         });
+        logAction('structure', 'Abteilungs-Badge umbenannt', newName, `${oldName} → ${newName}`);
         saveState();
         renderAll();
       });
@@ -2479,6 +2752,7 @@ end $$;`;
       initColorSwatch(row.querySelector('.cfg-badge-bg'), badge.bg, hex => {
         badge.bg = hex;
         chip.style.background = hex;
+        logDebouncedColorChange('badge_bg_' + idx, 'structure', 'Badge-Hintergrundfarbe geändert', badge.name, hex);
         saveState();
         renderAll();
       });
@@ -2486,19 +2760,23 @@ end $$;`;
       initColorSwatch(row.querySelector('.cfg-badge-fg'), badge.fg, hex => {
         badge.fg = hex;
         chip.style.color = hex;
+        logDebouncedColorChange('badge_fg_' + idx, 'structure', 'Badge-Textfarbe geändert', badge.name, hex);
         saveState();
         renderAll();
       });
 
       row.querySelector('.cfg-badge-stat').addEventListener('change', e => {
         badge.statGroup = e.target.value;
+        logAction('structure', 'Badge-Statistikzuordnung geändert', badge.name, `Zählt für: ${badge.statGroup || 'Keine Box'}`);
         saveState();
         renderAll();
       });
 
       row.querySelector('.cfg-del-badge').addEventListener('click', () => {
         closeColorPicker();
+        const delName = badge.name;
         state.badges.splice(idx, 1);
+        logAction('structure', 'Abteilungs-Badge gelöscht', delName, 'Aus Struktur entfernt');
         saveState();
         renderConfigBadgesAndStatDepts();
         renderAll();
@@ -2523,10 +2801,12 @@ end $$;`;
       const chip = row.querySelector('.badge-preview-chip');
 
       row.querySelector('.cfg-sd-name').addEventListener('change', e => {
+        const oldName = sd.name;
         const val = e.target.value.trim();
-        if (!val) { e.target.value = sd.name; return; }
+        if (!val || val === oldName) { e.target.value = sd.name; return; }
         sd.name = val;
         chip.textContent = val;
+        logAction('structure', 'Statistik-Box umbenannt', val, `${oldName} → ${val}`);
         saveState();
         renderConfigBadgesAndStatDepts();
         renderAll();
@@ -2535,6 +2815,7 @@ end $$;`;
       initColorSwatch(row.querySelector('.cfg-sd-bg'), sd.bg, hex => {
         sd.bg = hex;
         chip.style.background = hex;
+        logDebouncedColorChange('sd_bg_' + idx, 'structure', 'Statistik-Box Farbe geändert', sd.name, hex);
         saveState();
         renderAll();
       });
@@ -2542,6 +2823,7 @@ end $$;`;
       initColorSwatch(row.querySelector('.cfg-sd-fg'), sd.fg, hex => {
         sd.fg = hex;
         chip.style.color = hex;
+        logDebouncedColorChange('sd_fg_' + idx, 'structure', 'Statistik-Box Textfarbe geändert', sd.name, hex);
         saveState();
         renderAll();
       });
@@ -2549,8 +2831,10 @@ end $$;`;
       row.querySelector('.cfg-del-sd').addEventListener('click', () => {
         closeColorPicker();
         const removedId = sd.id;
+        const removedName = sd.name;
         state.statDepts.splice(idx, 1);
         state.badges.forEach(b => { if (b.statGroup === removedId) b.statGroup = ''; });
+        logAction('structure', 'Statistik-Box gelöscht', removedName, 'Aus Dashboard entfernt');
         saveState();
         renderConfigBadgesAndStatDepts();
         renderAll();
@@ -2583,7 +2867,9 @@ end $$;`;
       const rk = state.ranks[idx];
 
       row.querySelector('.cfg-rank-order').addEventListener('change', e => {
+        const oldOrder = rk.order;
         rk.order = parseInt(e.target.value, 10) || 0;
+        logAction('structure', 'Rang-Sortiernummer geändert', rk.label, `${oldOrder} → ${rk.order}`);
         saveState();
         renderConfigRanksAndCats();
         renderAll();
@@ -2592,26 +2878,31 @@ end $$;`;
       row.querySelector('.cfg-rank-label').addEventListener('change', e => {
         const oldLabel = rk.label;
         const newLabel = e.target.value.trim();
-        if (!newLabel) { e.target.value = oldLabel; return; }
+        if (!newLabel || newLabel === oldLabel) { e.target.value = oldLabel; return; }
         rk.label = newLabel;
         state.employees.forEach(emp => {
           if (emp.rank === oldLabel) emp.rank = newLabel;
         });
+        logAction('structure', 'Rang umbenannt', newLabel, `${oldLabel} → ${newLabel}`);
         saveState();
         renderAll();
       });
 
       row.querySelector('.cfg-rank-cat').addEventListener('change', e => {
         rk.categoryId = e.target.value;
+        const catObj = state.categories.find(c => c.id === rk.categoryId);
         state.employees.forEach(emp => {
           if (emp.rank === rk.label) emp.categoryId = rk.categoryId;
         });
+        logAction('structure', 'Rang-Hauptgruppe geändert', rk.label, `Neuer Bereich: ${catObj ? catObj.name : rk.categoryId}`);
         saveState();
         renderAll();
       });
 
       row.querySelector('.cfg-del-rank').addEventListener('click', () => {
+        const delLabel = rk.label;
         state.ranks.splice(idx, 1);
+        logAction('structure', 'Rang gelöscht', delLabel, 'Aus Rangliste entfernt');
         saveState();
         renderConfigRanksAndCats();
         renderAll();
@@ -2638,10 +2929,12 @@ end $$;`;
       const chip = row.querySelector('.badge-preview-chip');
 
       row.querySelector('.cfg-cat-name').addEventListener('change', e => {
+        const oldName = cat.name;
         const val = e.target.value.trim();
-        if (!val) { e.target.value = cat.name; return; }
+        if (!val || val === oldName) { e.target.value = cat.name; return; }
         cat.name = val;
         chip.textContent = val;
+        logAction('structure', 'Hauptgruppe umbenannt', val, `${oldName} → ${val}`);
         saveState();
         renderConfigRanksAndCats();
         renderAll();
@@ -2650,6 +2943,7 @@ end $$;`;
       initColorSwatch(row.querySelector('.cfg-cat-bg'), cat.bg, hex => {
         cat.bg = hex;
         chip.style.background = hex;
+        logDebouncedColorChange('cat_bg_' + idx, 'structure', 'Hauptgruppen-Farbe geändert', cat.name, hex);
         saveState();
         renderAll();
       });
@@ -2657,6 +2951,7 @@ end $$;`;
       initColorSwatch(row.querySelector('.cfg-cat-fg'), cat.fg, hex => {
         cat.fg = hex;
         chip.style.color = hex;
+        logDebouncedColorChange('cat_fg_' + idx, 'structure', 'Hauptgruppen-Textfarbe geändert', cat.name, hex);
         saveState();
         renderAll();
       });
@@ -2699,10 +2994,12 @@ end $$;`;
           if (!ok) return;
         }
         closeColorPicker();
+        const delCatName = cat.name;
         state.categories.splice(idx, 1);
         const fallbackId = state.categories[0].id;
         state.employees.forEach(e => { if (e.categoryId === cat.id) e.categoryId = fallbackId; });
         state.ranks.forEach(r => { if (r.categoryId === cat.id) r.categoryId = fallbackId; });
+        logAction('structure', 'Hauptgruppe gelöscht', delCatName, `Mitarbeiter verschoben (${countInCat})`);
         saveState();
         renderConfigRanksAndCats();
         renderAll();
@@ -2729,10 +3026,12 @@ end $$;`;
       const chip = row.querySelector('.badge-preview-chip');
 
       row.querySelector('.cfg-mod-short').addEventListener('change', e => {
+        const oldShort = mod.short;
         const val = e.target.value.trim();
-        if (!val) { e.target.value = mod.short; return; }
+        if (!val || val === oldShort) { e.target.value = mod.short; return; }
         mod.short = val;
         chip.textContent = val;
+        logAction('structure', 'Ausbildungs-Spalte umbenannt', val, `${oldShort} → ${val}`);
         saveState();
         renderAll();
       });
@@ -2773,7 +3072,9 @@ end $$;`;
           variant: 'danger'
         });
         if (!ok) return;
+        const delShort = mod.short;
         state.modules.splice(idx, 1);
+        logAction('structure', 'Ausbildungs-Spalte entfernt', delShort, 'Spalte aus Tabelle gelöscht');
         saveState();
         renderConfigModules();
         renderAll();
@@ -2833,6 +3134,10 @@ end $$;`;
       if (supabaseChannel && supabaseClient) {
         supabaseClient.removeChannel(supabaseChannel);
         supabaseChannel = null;
+      }
+      if (supabaseLogsChannel && supabaseClient) {
+        supabaseClient.removeChannel(supabaseLogsChannel);
+        supabaseLogsChannel = null;
       }
 
       supabaseClient = window.supabase.createClient(url, key);
@@ -2960,6 +3265,16 @@ end $$;`;
         isCloud: true,
         isPreview: false
       };
+
+      // If Admin in Cloud Mode: load protected Audit-Logs from public.lspd_logs & subscribe live
+      if (permRow.role === 'admin') {
+        await syncAdminCloudLogs();
+      } else {
+        if (supabaseLogsChannel) {
+          supabaseClient.removeChannel(supabaseLogsChannel);
+          supabaseLogsChannel = null;
+        }
+      }
     } else {
       currentSession = {
         role: 'viewer',
@@ -2975,6 +3290,60 @@ end $$;`;
     renderAll();
     if (!accessModal.classList.contains('hidden')) {
       renderAccessModalContent();
+    }
+  }
+
+  async function syncAdminCloudLogs() {
+    if (!supabaseClient || !isAdminUser()) return;
+    try {
+      const { data, error } = await supabaseClient
+        .from('lspd_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(MAX_AUDIT_LOGS);
+      if (!error && Array.isArray(data)) {
+        auditLogs = data.map(row => ({
+          id: row.id,
+          ts: row.ts,
+          actorName: row.actor_name,
+          actorIdent: row.actor_ident,
+          actorRole: row.actor_role,
+          category: row.category,
+          action: row.action,
+          target: row.target,
+          details: row.details
+        }));
+        renderNavBadges();
+        renderLogsView();
+      }
+
+      if (!supabaseLogsChannel) {
+        supabaseLogsChannel = supabaseClient
+          .channel('lspd_admin_logs_live')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'lspd_logs' }, payload => {
+            if (!isAdminUser() || !payload.new) return;
+            const r = payload.new;
+            if (auditLogs.some(x => x.id === r.id || (x.ts === r.ts && x.action === r.action && x.target === r.target))) {
+              return;
+            }
+            auditLogs.unshift({
+              id: r.id,
+              ts: r.ts,
+              actorName: r.actor_name,
+              actorIdent: r.actor_ident,
+              actorRole: r.actor_role,
+              category: r.category,
+              action: r.action,
+              target: r.target,
+              details: r.details
+            });
+            renderNavBadges();
+            if (activeView === 'logs') renderLogsView();
+          })
+          .subscribe();
+      }
+    } catch (e) {
+      console.warn('Could not fetch cloud logs:', e);
     }
   }
 
@@ -3145,6 +3514,7 @@ end $$;`;
           saveLocalUsers(localUsers);
         }
         renderAccessModalContent();
+        logAction('access', 'Benutzer-Rolle geändert', isCloud ? u.email : u.ident, `Neue Rolle: ${nextRole === 'admin' ? 'Admin' : 'Bearbeiter'}`);
         showToast('Rolle aktualisiert');
       });
 
@@ -3160,6 +3530,7 @@ end $$;`;
           u.canEditStructure = allowed;
           saveLocalUsers(localUsers);
         }
+        logAction('access', 'Struktur-Berechtigung geändert', isCloud ? u.email : u.ident, allowed ? 'Struktur-Bearbeitung erlaubt' : 'Struktur-Bearbeitung entzogen');
         showToast('Struktur-Berechtigung aktualisiert');
       });
 
@@ -3186,6 +3557,7 @@ end $$;`;
           saveLocalUsers(localUsers);
         }
         renderAccessModalContent();
+        logAction('access', 'Bearbeitungszugriff entzogen', ident, 'Benutzer auf Nur-Ansicht gesetzt');
         showToast(`Zugriff für ${ident} entzogen`);
       });
     });
@@ -3231,6 +3603,12 @@ end $$;`;
         if (archInp) archInp.value = val;
         document.getElementById('archiveClearSearchBtn')?.classList.toggle('hidden', !val);
         renderArchiveView();
+      } else if (activeView === 'logs') {
+        logsSearchQuery = val;
+        const lInp = document.getElementById('logsSearchInput');
+        if (lInp) lInp.value = val;
+        document.getElementById('logsClearSearchBtn')?.classList.toggle('hidden', !val);
+        renderLogsView();
       } else {
         searchQuery = val;
         renderFilterBar();
@@ -3268,6 +3646,12 @@ end $$;`;
         if (archInp) archInp.value = '';
         document.getElementById('archiveClearSearchBtn')?.classList.add('hidden');
         renderArchiveView();
+      } else if (activeView === 'logs') {
+        logsSearchQuery = '';
+        const lInp = document.getElementById('logsSearchInput');
+        if (lInp) lInp.value = '';
+        document.getElementById('logsClearSearchBtn')?.classList.add('hidden');
+        renderLogsView();
       } else {
         searchQuery = '';
         renderFilterBar();
@@ -3364,9 +3748,12 @@ end $$;`;
         if (emp) {
           if (!emp.modules) emp.modules = {};
           emp.modules[modId] = !emp.modules[modId];
+          const isChecked = !!emp.modules[modId];
+          const modObj = state.modules.find(m => m.id === modId);
+          const modLabel = modObj ? modObj.short : modId;
+          logAction('training', `Ausbildung ${isChecked ? 'abgehakt (✓)' : 'entfernt (☐)'}`, emp.name, `Modul: ${modLabel}${modObj?.desc ? ' (' + modObj.desc + ')' : ''}`);
           saveState();
           // Instant DOM update without scroll jump
-          const isChecked = !!emp.modules[modId];
           modCell.classList.toggle('checked', isChecked);
           modCell.classList.toggle('unchecked', !isChecked);
           modCell.querySelector('.sheet-checkbox').textContent = isChecked ? '✓' : '';
@@ -3499,6 +3886,7 @@ end $$;`;
       const order = m ? parseInt(m[1], 10) : 10;
       const catId = document.getElementById('empCategory').value || state.categories[0].id;
       state.ranks.push({ order, label: trimmed, categoryId: catId });
+      logAction('structure', 'Neuer Rang erstellt', trimmed, `Sortierung: ${order}`);
       saveState();
       populateEmployeeFormSelects();
       document.getElementById('empRank').value = trimmed;
@@ -3522,6 +3910,7 @@ end $$;`;
           fg: '#ffffff',
           statGroup: guessStatGroup(trimmed)
         });
+        logAction('structure', 'Neues Abteilungs-Badge erstellt', trimmed, 'Über Mitarbeiterformular angelegt');
         saveState();
       }
       const prevVals = [0, 1, 2].map(i => document.getElementById('empDept' + i).value);
@@ -3570,14 +3959,56 @@ end $$;`;
 
       if (id) {
         const idx = state.employees.findIndex(x => x.id === id);
-        const prevPassport = idx !== -1 ? state.employees[idx].passport : '';
-        const prevDn = idx !== -1 ? state.employees[idx].dn : '';
+        const oldEmp = idx !== -1 ? state.employees[idx] : null;
+        const prevPassport = oldEmp ? oldEmp.passport : '';
+        const prevDn = oldEmp ? oldEmp.dn : '';
         if (idx !== -1) state.employees[idx] = payload;
         syncEmployeeToDnSystem(payload, prevPassport, prevDn);
+
+        // Build clean human-readable diff for Audit-Log
+        const changes = [];
+        if (oldEmp) {
+          if (oldEmp.name !== payload.name) changes.push(`Name: ${oldEmp.name} → ${payload.name}`);
+          if (oldEmp.passport !== payload.passport) changes.push(`ID: ${oldEmp.passport || '—'} → ${payload.passport || '—'}`);
+          if ((oldEmp.dn || '') !== (payload.dn || '')) changes.push(`DN: ${oldEmp.dn || '—'} → ${payload.dn || '—'}`);
+          if (oldEmp.rank !== payload.rank) changes.push(`Rang: ${oldEmp.rank} → ${payload.rank}`);
+          if ((oldEmp.phone || '') !== (payload.phone || '')) changes.push(`Tel.: ${oldEmp.phone || '—'} → ${payload.phone || '—'}`);
+          if (oldEmp.vacation !== payload.vacation) changes.push(`Urlaub: ${oldEmp.vacation} → ${payload.vacation}`);
+          if (oldEmp.strikes !== payload.strikes) changes.push(`Strikes: ${oldEmp.strikes} → ${payload.strikes}`);
+          if (oldEmp.hireDate !== payload.hireDate) changes.push(`Einstellung: ${oldEmp.hireDate} → ${payload.hireDate}`);
+          if (oldEmp.promoDate !== payload.promoDate) changes.push(`Beförderung: ${oldEmp.promoDate} → ${payload.promoDate}`);
+          const oldDepts = (oldEmp.depts || []).filter(Boolean).join(', ') || 'Keine';
+          const newDepts = (payload.depts || []).filter(Boolean).join(', ') || 'Keine';
+          if (oldDepts !== newDepts) changes.push(`Abt.: ${oldDepts} → ${newDepts}`);
+          const addedMods = [];
+          const removedMods = [];
+          state.modules.forEach(m => {
+            const was = !!(oldEmp.modules && oldEmp.modules[m.id]);
+            const now = !!(payload.modules && payload.modules[m.id]);
+            if (!was && now) addedMods.push('+' + m.short);
+            if (was && !now) removedMods.push('-' + m.short);
+          });
+          if (addedMods.length || removedMods.length) {
+            changes.push(`Module: ${[...addedMods, ...removedMods].join(' ')}`);
+          }
+        }
+        logAction(
+          'employee',
+          'Mitarbeiter bearbeitet',
+          `${payload.name} (ID: ${payload.passport || '—'})`,
+          changes.length > 0 ? changes.join(' • ') : 'Formular gespeichert (keine Feldänderung)'
+        );
         showToast(`Mitarbeiter "${payload.name}" aktualisiert`);
       } else {
         state.employees.push(payload);
         syncEmployeeToDnSystem(payload, '', '');
+        const deptsTxt = (payload.depts || []).filter(Boolean).join(', ') || 'Keine';
+        logAction(
+          'employee',
+          'Mitarbeiter hinzugefügt',
+          `${payload.name} (ID: ${payload.passport || '—'})`,
+          `DN: ${payload.dn || '—'} • Rang: ${payload.rank} • Abt.: ${deptsTxt}`
+        );
         showToast(`Mitarbeiter "${payload.name}" hinzugefügt`);
       }
 
@@ -3610,6 +4041,7 @@ end $$;`;
       const statGroup = document.getElementById('newBadgeStatGroup').value;
       state.badges.unshift({ name, bg, fg, statGroup });
       nameInp.value = '';
+      logAction('structure', 'Abteilungs-Badge hinzugefügt', name, `Farbe: ${bg.toUpperCase()}${statGroup ? ' • Box: ' + statGroup : ''}`);
       saveState();
       renderConfigBadgesAndStatDepts();
       renderAll();
@@ -3626,6 +4058,7 @@ end $$;`;
       const fg = document.getElementById('newStatDeptFg').value;
       state.statDepts.push({ id, name, bg, fg, widthClass: 'wide-1' });
       nameInp.value = '';
+      logAction('structure', 'Statistik-Box hinzugefügt', name, `Farbe: ${bg.toUpperCase()}`);
       saveState();
       renderConfigBadgesAndStatDepts();
       renderAll();
@@ -3643,6 +4076,7 @@ end $$;`;
       state.ranks.push({ order, label, categoryId });
       orderInp.value = '';
       labelInp.value = '';
+      logAction('structure', 'Rang hinzugefügt', label, `Rang-Nr.: ${order}`);
       saveState();
       renderConfigRanksAndCats();
       renderAll();
@@ -3659,6 +4093,7 @@ end $$;`;
       const fg = document.getElementById('newCatFg').value;
       state.categories.push({ id, name, bg, fg, widthClass: 'wide-1' });
       nameInp.value = '';
+      logAction('structure', 'Hauptgruppe hinzugefügt', name, `Farbe: ${bg.toUpperCase()}`);
       saveState();
       renderConfigRanksAndCats();
       renderAll();
@@ -3672,9 +4107,11 @@ end $$;`;
       const short = shortInp.value.trim();
       if (!short) return;
       const id = 'MOD_' + Date.now();
-      state.modules.push({ id, short, desc: descInp.value.trim() || short });
+      const desc = descInp.value.trim() || short;
+      state.modules.push({ id, short, desc });
       shortInp.value = '';
       descInp.value = '';
+      logAction('structure', 'Ausbildungs-Spalte hinzugefügt', short, `Beschreibung: ${desc}`);
       saveState();
       renderConfigModules();
       renderAll();
@@ -3688,6 +4125,7 @@ end $$;`;
       const reader = new FileReader();
       reader.onload = () => {
         state.settings.customLogoDataUrl = reader.result;
+        logAction('structure', 'Eigenes Wappen / Logo hochgeladen', file.name, 'Header-Logo aktualisiert');
         saveState();
         renderHeader();
         showToast('Eigenes Logo geladen');
@@ -3698,6 +4136,7 @@ end $$;`;
     document.getElementById('resetLogoBtn').addEventListener('click', () => {
       state.settings.customLogoDataUrl = '';
       document.getElementById('cfgLogoUpload').value = '';
+      logAction('structure', 'Standard-LSPD-Wappen aktiviert', 'Logo', 'Auf offizielles LSPD-Wappen zurückgesetzt');
       saveState();
       renderHeader();
       showToast('Standard-LSPD-Wappen wiederhergestellt');
@@ -3707,6 +4146,7 @@ end $$;`;
       state.settings.title = document.getElementById('cfgTitle').value.trim() || 'LSPD';
       state.settings.subtitle = document.getElementById('cfgSubtitle').value.trim() || 'Mitarbeiterliste';
       state.settings.mausText = document.getElementById('cfgMausText').value.trim() || 'Mausparkplatz';
+      logAction('structure', 'Allgemeine Einstellungen gespeichert', state.settings.title, `Untertitel: ${state.settings.subtitle} • Mausparkplatz: ${state.settings.mausText}`);
       saveState();
       renderHeader();
       showToast('Allgemeine Einstellungen gespeichert');
@@ -3721,6 +4161,7 @@ end $$;`;
       a.download = `LSPD_Mitarbeiterliste_${todayString().replace(/\./g, '-')}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
+      logAction('system', 'JSON-Backup exportiert', 'Backup (.json)', `${state.employees.length} aktive Mitarbeiter, ${(state.archivedEmployees || []).length} im Archiv`);
       showToast('JSON-Backup heruntergeladen');
     });
 
@@ -3743,6 +4184,7 @@ end $$;`;
           state = parsed;
           if (!state.dnSlots) state.dnSlots = {};
           if (!Array.isArray(state.archivedEmployees)) state.archivedEmployees = [];
+          logAction('system', 'JSON-Backup geladen', file.name, `${state.employees.length} aktive Mitarbeiter geladen`);
           saveState();
           renderAll();
           showToast('Backup erfolgreich geladen!');
@@ -3800,6 +4242,7 @@ end $$;`;
       a.download = `LSPD_Mitarbeiterliste_${todayString().replace(/\./g, '-')}.csv`;
       a.click();
       URL.revokeObjectURL(a.href);
+      logAction('system', 'Mitarbeiterverzeichnis als CSV exportiert', 'CSV-Export', `${state.employees.length} Einträge exportiert`);
       showToast('CSV-Datei (Excel-kompatibel) exportiert');
     });
 
@@ -3817,6 +4260,7 @@ end $$;`;
         activeFilter = null;
         searchQuery = '';
         searchInput.value = '';
+        logAction('system', 'Auf LSPD-Standardstruktur zurückgesetzt', 'Gesamtes System', 'Alle Listen geleert & Standard-Ränge/Abteilungen geladen');
         saveState();
         renderAll();
         showToast('Auf leere LSPD-Standardstruktur zurückgesetzt');
@@ -3832,8 +4276,10 @@ end $$;`;
         variant: 'danger'
       });
       if (ok) {
+        const prevCount = state.employees.length;
         state.employees = [];
         state.dnSlots = {};
+        logAction('system', 'Alle aktiven Mitarbeiter & Dienstnummern geleert', 'Mitarbeiterverzeichnis', `${prevCount} Einträge geleert`);
         saveState();
         renderAll();
         showToast('Alle Mitarbeiter & Dienstnummern geleert – bereit für neue Einträge');
@@ -3984,6 +4430,7 @@ end $$;`;
     document.getElementById('authActionBtn').addEventListener('click', async () => {
       if (supabaseClient) {
         if (currentSession.ident) {
+          logAction('access', 'Benutzer abgemeldet', currentSession.displayName || currentSession.ident, 'Cloud-Sitzung beendet');
           await supabaseClient.auth.signOut();
           showToast('Abgemeldet – Seite ist jetzt im Nur-Ansicht-Modus');
         } else {
@@ -3993,6 +4440,7 @@ end $$;`;
         if (currentSession.role === 'viewer') {
           openAuthModal();
         } else {
+          logAction('access', 'Benutzer abgemeldet', currentSession.displayName || currentSession.ident, 'In Nur-Ansicht-Modus gewechselt');
           currentSession = {
             role: 'viewer',
             ident: '',
@@ -4060,6 +4508,7 @@ end $$;`;
         };
         localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(currentSession));
         authModal.classList.add('hidden');
+        logAction('access', 'Benutzer angemeldet', currentSession.displayName, `Rolle: ${currentSession.role === 'admin' ? 'Admin' : 'Bearbeiter'}`);
         renderAll();
         showToast(`Angemeldet als ${currentSession.displayName} (${currentSession.role === 'admin' ? 'Admin' : 'Bearbeiter'})`);
       }
@@ -4120,6 +4569,7 @@ end $$;`;
           showAlertDialog({ title: 'Freischaltung fehlgeschlagen', messageHtml: escapeHtml(error.message), variant: 'danger' });
           return;
         }
+        logAction('access', 'Benutzer freigeschaltet (Cloud)', ident.toLowerCase(), `Anzeigename: ${dName || ident} • Rolle: ${role === 'admin' ? 'Admin' : 'Bearbeiter'}`);
         showToast(`${ident} als ${role === 'admin' ? 'Admin' : 'Bearbeiter'} freigeschaltet`);
       } else {
         if (!pass) {
@@ -4138,6 +4588,7 @@ end $$;`;
         if (existingIdx !== -1) localUsers[existingIdx] = entry;
         else localUsers.push(entry);
         saveLocalUsers(localUsers);
+        logAction('access', 'Benutzer angelegt / freigeschaltet', ident, `Anzeigename: ${dName || ident} • Rolle: ${role === 'admin' ? 'Admin' : 'Bearbeiter'}`);
         showToast(`Benutzer „${ident}“ gespeichert`);
       }
 
@@ -4254,7 +4705,9 @@ end $$;`;
           icon: '✎'
         });
         if (nextReason !== null) {
+          const oldReason = entry.reason || '—';
           entry.reason = nextReason.trim() || '—';
+          logAction('archive', 'Archiv-Vermerk bearbeitet', entry.name, `${oldReason} → ${entry.reason}`);
           saveState();
           renderArchiveView();
           showToast('Archiv-Vermerk aktualisiert');
@@ -4271,6 +4724,7 @@ end $$;`;
         const order = ['member', 'editor', 'editor_struct', 'admin'];
         const curIdx = order.indexOf(entry.systemPermission || 'member');
         entry.systemPermission = order[(curIdx + 1) % order.length];
+        logAction('archive', 'Dokumentierte Archiv-Berechtigung geändert', entry.name, `Neuer Status: ${entry.systemPermission}`);
         saveState();
         renderArchiveView();
         showToast('Dokumentierte Berechtigungsstufe aktualisiert');
@@ -4326,6 +4780,7 @@ end $$;`;
         state.employees.push(restoredEmp);
         syncEmployeeToDnSystem(restoredEmp, '', '');
         state.archivedEmployees = state.archivedEmployees.filter(x => x.archiveId !== archId);
+        logAction('archive', 'Mitarbeiter aus Archiv wiedereingestellt', `${restoredEmp.name} (ID: ${restoredEmp.passport || '—'})`, `DN: ${restoredEmp.dn || 'Keine (besetzt)'} • Rang: ${restoredEmp.rank}`);
         saveState();
         renderAll();
         showToast(
@@ -4350,6 +4805,7 @@ end $$;`;
         });
         if (!ok) return;
         state.archivedEmployees = state.archivedEmployees.filter(x => x.archiveId !== archId);
+        logAction('archive', 'Archiv-Eintrag endgültig gelöscht', `${entry.name} (ID: ${entry.passport || '—'})`, 'Unwiderruflich aus Mitarbeiterarchiv entfernt');
         saveState();
         renderAll();
         showToast('Archiv-Eintrag gelöscht');
@@ -4403,6 +4859,7 @@ end $$;`;
       a.download = `LSPD_Mitarbeiterarchiv_${todayString().replace(/\./g, '-')}.csv`;
       a.click();
       URL.revokeObjectURL(a.href);
+      logAction('archive', 'Mitarbeiterarchiv als CSV exportiert', 'Archiv-CSV', `${list.length} historische Einträge exportiert`);
       showToast('📊 Mitarbeiterarchiv als CSV exportiert');
     });
 
@@ -4413,17 +4870,109 @@ end $$;`;
         showToast('Das Archiv ist bereits leer.');
         return;
       }
+      const prevLen = state.archivedEmployees.length;
       const ok = await showConfirmDialog({
         title: 'Gesamtes Mitarbeiterarchiv leeren',
-        messageHtml: `Möchtest du wirklich alle <strong>${state.archivedEmployees.length} archivierten Einträge</strong> unwiderruflich löschen?`,
+        messageHtml: `Möchtest du wirklich alle <strong>${prevLen} archivierten Einträge</strong> unwiderruflich löschen?`,
         confirmText: '🗑 Archiv leeren',
         variant: 'danger'
       });
       if (!ok) return;
       state.archivedEmployees = [];
+      logAction('archive', 'Gesamtes Mitarbeiterarchiv geleert', 'Mitarbeiterarchiv', `${prevLen} Einträge gelöscht`);
       saveState();
       renderAll();
       showToast('Mitarbeiterarchiv geleert');
+    });
+
+    // --- Admin-Only Audit-Logs Events ---
+    const logsSearchInp = document.getElementById('logsSearchInput');
+    const logsClearSearchBtn = document.getElementById('logsClearSearchBtn');
+    logsSearchInp.addEventListener('input', () => {
+      if (!isAdminUser()) return;
+      logsSearchQuery = logsSearchInp.value.trim();
+      logsClearSearchBtn.classList.toggle('hidden', !logsSearchQuery);
+      if (activeView === 'logs') {
+        searchInput.value = logsSearchQuery;
+        clearSearchBtn.classList.toggle('hidden', !logsSearchQuery);
+      }
+      renderLogsView();
+    });
+    logsClearSearchBtn.addEventListener('click', () => {
+      logsSearchInp.value = '';
+      logsSearchQuery = '';
+      logsClearSearchBtn.classList.add('hidden');
+      if (activeView === 'logs') {
+        searchInput.value = '';
+        clearSearchBtn.classList.add('hidden');
+      }
+      renderLogsView();
+    });
+
+    document.getElementById('logsCategoryPills').addEventListener('click', e => {
+      if (!isAdminUser()) return;
+      const pill = e.target.closest('[data-log-cat]');
+      if (!pill) return;
+      logsCategoryFilter = pill.getAttribute('data-log-cat') || 'all';
+      document.querySelectorAll('[data-log-cat]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-log-cat') === logsCategoryFilter);
+      });
+      renderLogsView();
+    });
+
+    document.getElementById('exportLogsCsvBtn').addEventListener('click', () => {
+      if (!isAdminUser()) return;
+      const headers = ['Zeitpunkt', 'Ausgeführt von', 'Rolle', 'Kategorie', 'Aktion', 'Betroffenes Ziel', 'Details'];
+      const rows = [headers];
+      auditLogs.forEach(item => {
+        rows.push([
+          item.ts || '',
+          item.actorName || '',
+          item.actorRole || '',
+          LOG_CATEGORY_META[item.category]?.label || item.category || '',
+          item.action || '',
+          item.target || '',
+          item.details || ''
+        ]);
+      });
+      const csvContent = '\uFEFF' + rows
+        .map(r => r.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';'))
+        .join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `LSPD_Audit_Logs_${todayString().replace(/\./g, '-')}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showToast('📊 Audit-Logs als CSV exportiert');
+    });
+
+    document.getElementById('clearLogsBtn').addEventListener('click', async () => {
+      if (!isAdminUser()) return;
+      if (auditLogs.length === 0) {
+        showToast('Keine Logs zum Leeren vorhanden.');
+        return;
+      }
+      const ok = await showConfirmDialog({
+        title: 'Audit-Protokoll leeren',
+        messageHtml: `Möchtest du wirklich alle <strong>${auditLogs.length} protokollierten Einträge</strong> unwiderruflich löschen?`,
+        confirmText: '🗑 Logs leeren',
+        variant: 'danger'
+      });
+      if (!ok) return;
+
+      if (supabaseClient && currentSession.isCloud) {
+        const { error } = await supabaseClient.from('lspd_logs').delete().neq('ts', '');
+        if (error) {
+          showAlertDialog({ title: 'Fehler beim Löschen', messageHtml: escapeHtml(error.message), variant: 'danger' });
+          return;
+        }
+      }
+      auditLogs = [];
+      saveLocalAuditLogs();
+      renderNavBadges();
+      renderLogsView();
+      showToast('Audit-Protokoll geleert');
     });
   }
 

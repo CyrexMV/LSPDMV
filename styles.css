@@ -3072,3 +3072,162 @@ body.mode-readonly .dn-input-id {
   background: rgba(16, 185, 129, 0.3);
   color: #ffffff;
 }
+
+/* ==========================================================================
+   Official LSPD Emblem Polish & Admin-Only Audit-Logging View
+   ========================================================================== */
+
+body::after {
+  content: '';
+  position: fixed;
+  top: 54%;
+  left: 50%;
+  width: 540px;
+  height: 540px;
+  transform: translate(-50%, -50%);
+  background: url('logo.png') center / contain no-repeat;
+  opacity: 0.032;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.seal-wrapper {
+  width: 62px;
+  height: 62px;
+}
+
+.lspd-seal {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+}
+
+.tab-badge-gold {
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.38);
+}
+
+#logsViewContainer {
+  will-change: opacity, transform;
+}
+
+.logs-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.log-filter-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(15, 23, 42, 0.8);
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.log-filter-pill:hover {
+  color: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.log-filter-pill.active {
+  background: rgba(59, 130, 246, 0.25);
+  border-color: #60a5fa;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+}
+
+.logs-table tbody td {
+  vertical-align: middle;
+  padding: 9px 12px;
+}
+
+.log-ts {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.log-actor-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.log-actor-name {
+  font-weight: 700;
+  color: #ffffff;
+  font-size: 12px;
+}
+
+.log-actor-role {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.log-actor-role.is-admin {
+  background: rgba(234, 179, 8, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+  color: #fde047;
+}
+
+.log-actor-role.is-editor {
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.4);
+  color: #93c5fd;
+}
+
+.log-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.log-cat-employee  { background: rgba(59, 130, 246, 0.18);  border: 1px solid rgba(96, 165, 250, 0.38);  color: #93c5fd; }
+.log-cat-dn        { background: rgba(139, 92, 246, 0.18);  border: 1px solid rgba(167, 139, 250, 0.38); color: #c4b5fd; }
+.log-cat-training  { background: rgba(16, 185, 129, 0.18);  border: 1px solid rgba(52, 211, 153, 0.38);  color: #6ee7b7; }
+.log-cat-archive   { background: rgba(245, 158, 11, 0.18);  border: 1px solid rgba(251, 191, 36, 0.38);  color: #fcd34d; }
+.log-cat-structure { background: rgba(6, 182, 212, 0.18);   border: 1px solid rgba(34, 211, 238, 0.38);  color: #67e8f9; }
+.log-cat-access    { background: rgba(234, 179, 8, 0.18);   border: 1px solid rgba(250, 204, 21, 0.42);  color: #fde047; }
+.log-cat-system    { background: rgba(244, 63, 94, 0.16);   border: 1px solid rgba(251, 113, 133, 0.38); color: #fda4af; }
+
+.log-action-title {
+  font-weight: 700;
+  color: #f1f5f9;
+  font-size: 12px;
+}
+
+.log-target-chip {
+  display: inline-block;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+
+.log-details-text {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
