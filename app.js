@@ -3347,6 +3347,22 @@ end $$;`;
     }
   }
 
+  /* --- Benutzername <-> Dummy-E-Mail für Supabase Auth --- */
+  function toAuthEmail(input) {
+    const raw = String(input || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (raw.includes('@')) return raw;
+    const clean = raw.replace(/[^a-z0-9._-]/g, '');
+    return clean ? `${clean}@lspdmv.local` : '';
+  }
+
+  function toDisplayIdent(email) {
+    const raw = String(email || '').trim();
+    return raw.toLowerCase().endsWith('@lspdmv.local')
+      ? raw.slice(0, -'@lspdmv.local'.length)
+      : raw;
+  }
+
   function openAuthModal() {
     closePopover();
     closeColorPicker();
@@ -3356,8 +3372,8 @@ end $$;`;
 
     const isCloud = Boolean(supabaseClient);
     document.getElementById('cloudAuthModeSwitch').classList.toggle('hidden', !isCloud);
-    document.getElementById('authIdentLabel').textContent = isCloud ? 'E-Mail-Adresse' : 'Benutzername / E-Mail';
-    document.getElementById('authIdentifier').placeholder = isCloud ? 'name@beispiel.de' : 'z.B. admin';
+    document.getElementById('authIdentLabel').textContent = 'Benutzername';
+    document.getElementById('authIdentifier').placeholder = 'z.B. admin';
     document.getElementById('authIdentifier').value = '';
     document.getElementById('authPassword').value = '';
 
@@ -3381,10 +3397,10 @@ end $$;`;
     const hint = document.getElementById('authModalHint');
     const submitBtn = document.getElementById('authSubmitBtn');
     if (authModalMode === 'signup') {
-      hint.innerHTML = 'Hat der Admin deine E-Mail freigeschaltet (oder bist du der erste Admin)? Wähle hier einmalig dein Passwort zur Aktivierung.';
+      hint.innerHTML = 'Hat der Admin deinen Benutzernamen freigeschaltet (oder bist du der erste Admin)? Wähle hier einmalig dein Passwort zur Aktivierung.';
       submitBtn.textContent = '✨ Konto aktivieren';
     } else {
-      hint.innerHTML = 'Melde dich mit deiner freigegebenen E-Mail und deinem Passwort an. Ohne Anmeldung ist die Seite im <strong>Nur-Ansicht-Modus</strong>.';
+      hint.innerHTML = 'Melde dich mit deinem freigegebenen Benutzernamen und deinem Passwort an. Ohne Anmeldung ist die Seite im <strong>Nur-Ansicht-Modus</strong>.';
       submitBtn.textContent = '🔓 Anmelden';
     }
   }
@@ -3422,11 +3438,11 @@ end $$;`;
     document.getElementById('cfgSupabaseKey').value = creds?.key || '';
 
     if (isCloud) {
-      titleEl.textContent = `☁️ Cloud-Modus aktiv (${currentSession.ident || 'Nicht angemeldet'})`;
+      titleEl.textContent = `☁️ Cloud-Modus aktiv (${toDisplayIdent(currentSession.ident) || 'Nicht angemeldet'})`;
       descEl.innerHTML = 'Alle Änderungen werden live in deiner <strong>Supabase-Datenbank</strong> gespeichert. Jeder Besucher deines GitHub-Pages-Links sieht sofort den aktuellen Stand im <strong>Nur-Ansicht-Modus</strong>.';
       previewBar.classList.add('hidden');
       passInput.classList.add('hidden');
-      identInput.placeholder = 'E-Mail der Person (z.B. max@beispiel.de)';
+      identInput.placeholder = 'Benutzername (z.B. max.mustermann)';
       connBox.textContent = `☁️ Verbunden mit ${creds?.url || 'Supabase'}${creds?.fromFile ? ' (aus cloud-config.js)' : ' (lokal gespeichert – für GitHub Pages cloud-config.js herunterladen!)'}`;
       connBox.classList.add('is-connected');
 
@@ -3465,17 +3481,17 @@ end $$;`;
     }
 
     listEl.innerHTML = items.map((u, idx) => {
-      const ident = isCloud ? u.email : u.ident;
+      const ident = isCloud ? toDisplayIdent(u.email) : u.ident;
       const dName = isCloud ? (u.display_name || '') : (u.displayName || '');
       const role = u.role || 'editor';
       const canStruct = role === 'admin' || Boolean(u.can_edit_structure ?? u.canEditStructure);
-      const isSelf = String(ident).toLowerCase() === String(currentSession.ident || '').toLowerCase();
+      const isSelf = String(isCloud ? u.email : u.ident).toLowerCase() === String(currentSession.ident || '').toLowerCase();
 
       return `
         <div class="config-list-item" data-acc-idx="${idx}">
           <div class="access-user-meta">
             <span class="access-user-ident">${escapeHtml(dName ? `${dName} (${ident})` : ident)}${isSelf ? ' • Du' : ''}</span>
-            <span class="access-user-sub">${isCloud ? 'Cloud-Freigabe per E-Mail' : `Login: ${escapeHtml(ident)} | Code: ${escapeHtml(u.pass || '')}`}</span>
+            <span class="access-user-sub">${isCloud ? 'Cloud-Freigabe per Benutzername' : `Login: ${escapeHtml(ident)} | Code: ${escapeHtml(u.pass || '')}`}</span>
           </div>
           <select class="acc-role-sel" style="width:128px">
             <option value="editor" ${role === 'editor' ? 'selected' : ''}>✏️ Bearbeiter</option>
@@ -4469,17 +4485,23 @@ end $$;`;
 
       if (supabaseClient) {
         const submitBtn = document.getElementById('authSubmitBtn');
+        const authEmail = toAuthEmail(ident);
+        if (!authEmail) {
+          errBox.textContent = 'Bitte einen gültigen Benutzernamen eingeben.';
+          errBox.classList.remove('hidden');
+          return;
+        }
         submitBtn.disabled = true;
         try {
           let result;
           if (authModalMode === 'signup') {
-            result = await supabaseClient.auth.signUp({ email: ident, password: pass });
+            result = await supabaseClient.auth.signUp({ email: authEmail, password: pass });
           } else {
-            result = await supabaseClient.auth.signInWithPassword({ email: ident, password: pass });
+            result = await supabaseClient.auth.signInWithPassword({ email: authEmail, password: pass });
           }
           if (result.error) throw result.error;
           if (authModalMode === 'signup' && !result.data?.session) {
-            errBox.textContent = 'Bestätigungs-E-Mail wurde gesendet! (Tipp: Deaktiviere in Supabase unter Auth → Email „Confirm email“ für direkten Login.)';
+            errBox.textContent = 'Konto erstellt! (Deaktiviere in Supabase unter Auth → Email „Confirm email“ für sofortigen Login.)';
             errBox.classList.remove('hidden');
           } else {
             authModal.classList.add('hidden');
@@ -4557,11 +4579,16 @@ end $$;`;
       }
 
       if (supabaseClient) {
+        const authEmail = toAuthEmail(ident);
+        if (!authEmail) {
+          showToast('Bitte einen gültigen Benutzernamen eingeben.');
+          return;
+        }
         const { error } = await supabaseClient
           .from('lspd_permissions')
           .upsert({
-            email: ident.toLowerCase(),
-            display_name: dName || ident.split('@')[0],
+            email: authEmail,
+            display_name: dName || toDisplayIdent(authEmail),
             role,
             can_edit_structure: role === 'admin'
           }, { onConflict: 'email' });
@@ -4569,8 +4596,8 @@ end $$;`;
           showAlertDialog({ title: 'Freischaltung fehlgeschlagen', messageHtml: escapeHtml(error.message), variant: 'danger' });
           return;
         }
-        logAction('access', 'Benutzer freigeschaltet (Cloud)', ident.toLowerCase(), `Anzeigename: ${dName || ident} • Rolle: ${role === 'admin' ? 'Admin' : 'Bearbeiter'}`);
-        showToast(`${ident} als ${role === 'admin' ? 'Admin' : 'Bearbeiter'} freigeschaltet`);
+        logAction('access', 'Benutzer freigeschaltet (Cloud)', toDisplayIdent(authEmail), `Anzeigename: ${dName || toDisplayIdent(authEmail)} • Rolle: ${role === 'admin' ? 'Admin' : 'Bearbeiter'}`);
+        showToast(`${toDisplayIdent(authEmail)} als ${role === 'admin' ? 'Admin' : 'Bearbeiter'} freigeschaltet`);
       } else {
         if (!pass) {
           showToast('Bitte einen lokalen Zugangscode vergeben.');
