@@ -82,9 +82,9 @@
         <input type="file" id="importJsonInput" accept=".json" class="hidden" />
       </div>
 
-      <!-- Current Role Badge & Login/Logout Button -->
+      <!-- Current Role Badge (clickable to set own name) & Login/Logout Button -->
       <div class="auth-status-group">
-        <span id="roleStatusBadge" class="role-status-badge role-admin" title="Aktuelle Berechtigungsstufe">👑 Admin</span>
+        <button type="button" id="roleStatusBadge" class="role-status-badge role-admin" title="Klicken, um deinen angezeigten Namen für Änderungen &amp; Logs festzulegen">👑 Admin ✎</button>
         <button id="authActionBtn" class="btn btn-secondary btn-sm" title="Anmelden oder Ansicht wechseln">🔒 Login</button>
       </div>
     </div>
@@ -106,6 +106,7 @@
         <div class="mausparkplatz-icon">🅿️</div>
         <span class="mausparkplatz-label" id="mausparkplatzLabel">Mausparkplatz</span>
         <span class="mausparkplatz-sub">Sichere Ablagefläche für den Mauszeiger</span>
+        <span id="globalLastEditBadge" class="last-global-edit-pill hidden"></span>
         <span class="mausparkplatz-status">● Maus sicher geparkt</span>
       </div>
     </section>
@@ -150,6 +151,7 @@
           <div class="dn-stat-pill total">
             <span>Mitarbeiterzahl: <strong id="dnTotalEmpCount">0</strong></span>
           </div>
+          <div id="dnLastEditPill" class="dn-stat-pill editor-pill hidden"></div>
         </div>
       </div>
 
@@ -301,10 +303,10 @@
           <thead>
             <tr>
               <th style="width:165px;">Zeitpunkt</th>
-              <th style="width:195px;">Ausgeführt von</th>
+              <th style="width:215px;">Geändert von (Name)</th>
               <th style="width:145px;">Kategorie</th>
-              <th style="width:215px;">Aktion</th>
-              <th style="width:190px;">Betroffenes Ziel</th>
+              <th style="width:210px;">Aktion</th>
+              <th style="width:185px;">Betroffenes Ziel</th>
               <th>Details / Änderung (Vorher → Nachher)</th>
             </tr>
           </thead>
@@ -632,6 +634,10 @@
 
         <form id="authForm" class="auth-form">
           <div class="form-group">
+            <label for="authDisplayName">Dein Name (wird bei Änderungen angezeigt)</label>
+            <input type="text" id="authDisplayName" placeholder="z.B. Leon / Fabian Mendes" autocomplete="name" />
+          </div>
+          <div class="form-group">
             <label id="authIdentLabel" for="authIdentifier">E-Mail / Benutzername</label>
             <input type="text" id="authIdentifier" placeholder="z.B. name@lspd.de" required autocomplete="username" />
           </div>
@@ -688,8 +694,8 @@
               </p>
 
               <div class="add-inline-bar">
-                <input type="text" id="newAccIdent" placeholder="E-Mail / Benutzername" style="min-width:150px" />
-                <input type="text" id="newAccName" placeholder="Anzeigename (z.B. HR-Leitung)" style="min-width:130px" />
+                <input type="text" id="newAccName" placeholder="Name der Person (z.B. Scott Sanchez)" style="min-width:155px" />
+                <input type="text" id="newAccIdent" placeholder="E-Mail / Login-Kennung" style="min-width:145px" />
                 <input type="text" id="newAccPass" placeholder="Zugangscode (Lokal)" style="min-width:120px" />
                 <select id="newAccRole" style="max-width:135px">
                   <option value="editor">✏️ Bearbeiter</option>

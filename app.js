@@ -245,6 +245,20 @@ begin
 end;
 $$;
 
+-- Eigener Anzeigename fuer angemeldete Admins & Bearbeiter aktualisieren
+create or replace function public.set_my_display_name(p_name text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+begin
+  if v_email = '' or coalesce(trim(p_name), '') = '' then return false; end if;
+  update public.lspd_permissions
+  set display_name = trim(p_name)
+  where lower(email) = v_email;
+  return found;
+end;
+$$;
+
 alter table public.lspd_state enable row level security;
 alter table public.lspd_permissions enable row level security;
 alter table public.lspd_logs enable row level security;
@@ -312,6 +326,7 @@ end $$;`;
   let ignoreNextRealtimeTs = '';
   let cloudPermissionsCache = [];
   let authModalMode = 'signin'; // 'signin' | 'signup'
+  let pendingAuthDisplayName = '';
 
   let currentSession = {
     role: 'admin',           // 'admin' | 'editor' | 'viewer'
@@ -387,18 +402,54 @@ end $$;`;
     return `${dd}.${mm}.${yyyy}, ${hh}:${mi}:${ss}`;
   }
 
+  function getCurrentEditorName() {
+    const rawName = String(currentSession.displayName || '').trim();
+    if (rawName) return toDisplayIdent(rawName);
+    const cleanIdent = toDisplayIdent(currentSession.ident || '');
+    return cleanIdent || 'Unbekannt';
+  }
+
+  function stampEmployeeEdit(emp, actionSummary) {
+    if (!emp) return;
+    emp.lastEditedBy = getCurrentEditorName();
+    emp.lastEditedAt = fullTimestampString();
+    if (actionSummary) {
+      emp.lastEditAction = actionSummary;
+    }
+  }
+
   function logAction(category, action, target, details, actorOverride) {
+    const resolvedName = actorOverride?.name || getCurrentEditorName();
+    const resolvedIdent = toDisplayIdent(actorOverride?.ident || currentSession.ident || '');
     const entry = {
       id: 'log_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
       ts: fullTimestampString(),
-      actorName: actorOverride?.name || currentSession.displayName || currentSession.ident || 'System',
-      actorIdent: actorOverride?.ident || currentSession.ident || '',
+      actorName: resolvedName || 'System',
+      actorIdent: resolvedIdent,
       actorRole: actorOverride?.role || currentSession.role || 'admin',
       category: category || 'system',
       action: action || 'Aktion',
       target: target || '—',
       details: details || '—'
     };
+
+    if (canEditRoster() && ['employee', 'dn', 'training', 'archive', 'structure'].includes(entry.category)) {
+      state.lastGlobalEdit = {
+        by: entry.actorName,
+        at: entry.ts,
+        action: entry.action,
+        target: entry.target
+      };
+      if (entry.category === 'dn') {
+        state.lastDnEdit = {
+          by: entry.actorName,
+          at: entry.ts,
+          action: entry.action,
+          target: entry.target
+        };
+      }
+      renderLastEditIndicators();
+    }
 
     auditLogs.unshift(entry);
     saveLocalAuditLogs();
@@ -1082,7 +1133,9 @@ end $$;`;
       state.dnSlots[newNum] = {
         id: emp.passport || '',
         name: keepManualName ? existing.name : (emp.name || ''),
-        manualName: Boolean(keepManualName)
+        manualName: Boolean(keepManualName),
+        editedBy: getCurrentEditorName(),
+        editedAt: fullTimestampString()
       };
     } else if (oldPassport || emp.passport) {
       // If employee has no 1..420 DN, still keep name updated on any slot matching their passport, or free if DN was cleared
@@ -1176,12 +1229,16 @@ end $$;`;
           : (currentSession.role === 'editor' ? 'role-editor' : 'role-viewer')
       );
       const cloudTag = currentSession.isCloud ? ' ☁️' : '';
+      const activeName = getCurrentEditorName();
       if (currentSession.role === 'admin') {
-        badge.textContent = `👑 ${currentSession.displayName || 'Admin'}${cloudTag}`;
+        badge.textContent = `👑 ${activeName}${cloudTag} ✎`;
+        badge.title = 'Klicken, um deinen Namen festzulegen oder zu ändern (wird bei Änderungen angezeigt)';
       } else if (currentSession.role === 'editor') {
-        badge.textContent = `✏️ ${currentSession.displayName || 'Bearbeiter'}${cloudTag}`;
+        badge.textContent = `✏️ ${activeName}${cloudTag} ✎`;
+        badge.title = 'Klicken, um deinen Namen festzulegen oder zu ändern (wird bei Änderungen angezeigt)';
       } else {
         badge.textContent = `👁 Nur Ansicht${cloudTag}`;
+        badge.title = 'Nur-Ansicht-Modus (über „🔒 Login“ anmelden zum Bearbeiten)';
       }
     }
 
@@ -1212,10 +1269,37 @@ end $$;`;
     if (logsCountEl) logsCountEl.textContent = isAdminUser() ? String(auditLogs.length) : '0';
   }
 
+  function renderLastEditIndicators() {
+    const globalBadge = document.getElementById('globalLastEditBadge');
+    if (globalBadge) {
+      const info = state.lastGlobalEdit;
+      if (info && info.by) {
+        globalBadge.textContent = `✎ Zuletzt geändert von: ${info.by}${info.at ? ' (' + info.at + ')' : ''}`;
+        globalBadge.title = `${info.action || 'Änderung'}${info.target ? ' – ' + info.target : ''} • Geändert von ${info.by}`;
+        globalBadge.classList.remove('hidden');
+      } else {
+        globalBadge.classList.add('hidden');
+      }
+    }
+
+    const dnPill = document.getElementById('dnLastEditPill');
+    if (dnPill) {
+      const dnInfo = state.lastDnEdit || state.lastGlobalEdit;
+      if (dnInfo && dnInfo.by) {
+        dnPill.innerHTML = `✎ Geändert von: <strong>${escapeHtml(dnInfo.by)}</strong>`;
+        dnPill.title = `${dnInfo.action || 'Änderung'}${dnInfo.target ? ' (' + dnInfo.target + ')' : ''} am ${dnInfo.at || ''}`;
+        dnPill.classList.remove('hidden');
+      } else {
+        dnPill.classList.add('hidden');
+      }
+    }
+  }
+
   function renderHeader() {
     document.getElementById('headerTitle').textContent = state.settings.title || 'LSPD';
     document.getElementById('headerSubtitle').textContent = state.settings.subtitle || 'Mitarbeiterliste';
     document.getElementById('mausparkplatzLabel').textContent = state.settings.mausText || 'Mausparkplatz';
+    renderLastEditIndicators();
 
     const svgSeal = document.getElementById('defaultSealSvg');
     const customImg = document.getElementById('customLogoImg');
@@ -1451,7 +1535,7 @@ end $$;`;
             <tr class="emp-row" data-emp-id="${emp.id}">
               <td class="editable-cell mono-cell" data-emp-id="${emp.id}" data-edit-field="passport" title="Klicken zum Bearbeiten">${escapeHtml(emp.passport)}</td>
               <td class="editable-cell mono-cell" data-emp-id="${emp.id}" data-edit-field="dn" title="Klicken zum Bearbeiten (oder über Dienstnummernsystem zuweisen)">${emp.dn ? `<span class="dn-badge">${escapeHtml(emp.dn)}</span>` : `<span style="color:#64748b">—</span>`}</td>
-              <td class="editable-cell name-cell" data-emp-id="${emp.id}" data-edit-field="name" title="Klicken zum Bearbeiten">${escapeHtml(emp.name)}</td>
+              <td class="editable-cell name-cell" data-emp-id="${emp.id}" data-edit-field="name" title="${escapeHtml(buildNameCellTitle(emp))}">${buildNameCellInnerHtml(emp)}</td>
               <td class="editable-cell rank-cell" data-emp-id="${emp.id}" data-action="pick-rank" title="Klicken um Rang zu ändern">${escapeHtml(emp.rank)}</td>
               <td class="col-spacer"></td>
               <td class="editable-cell mono-cell" data-emp-id="${emp.id}" data-edit-field="phone" title="Klicken zum Bearbeiten">${escapeHtml(emp.phone || '—')}</td>
@@ -1477,6 +1561,25 @@ end $$;`;
     });
 
     tbody.innerHTML = bodyHtml;
+  }
+
+  function buildNameCellInnerHtml(emp) {
+    const editedHtml = emp.lastEditedBy
+      ? `<span class="row-edited-by">✎ ${escapeHtml(emp.lastEditedBy)}</span>`
+      : '';
+    return `<div class="name-cell-stack"><span class="name-cell-main">${escapeHtml(emp.name)}</span>${editedHtml}</div>`;
+  }
+
+  function buildNameCellTitle(emp) {
+    if (emp.lastEditedBy) {
+      const details = [
+        `Zuletzt geändert von: ${emp.lastEditedBy}`,
+        emp.lastEditedAt ? `Zeitpunkt: ${emp.lastEditedAt}` : '',
+        emp.lastEditAction ? `Aktion: ${emp.lastEditAction}` : ''
+      ].filter(Boolean).join(' • ');
+      return canEditRoster() ? `${details} (Klicken zum Bearbeiten)` : details;
+    }
+    return canEditRoster() ? 'Klicken zum Bearbeiten' : (emp.name || '');
   }
 
   function getStrikeWarnClass(val) {
@@ -1614,12 +1717,16 @@ end $$;`;
       const catMeta = LOG_CATEGORY_META[item.category] || LOG_CATEGORY_META.system;
       const roleCls = item.actorRole === 'admin' ? 'is-admin' : (item.actorRole === 'editor' ? 'is-editor' : '');
       const roleLbl = item.actorRole === 'admin' ? '👑 Admin' : (item.actorRole === 'editor' ? '✏️ Bearbeiter' : 'Nutzer');
+      const displayActor = toDisplayIdent(item.actorName || '') || toDisplayIdent(item.actorIdent || '') || 'Unbekannt';
+      const cleanIdent = toDisplayIdent(item.actorIdent || '');
+      const showSubIdent = cleanIdent && cleanIdent.toLowerCase() !== displayActor.toLowerCase();
       return `
         <tr>
           <td><span class="log-ts">${escapeHtml(item.ts)}</span></td>
           <td>
             <div class="log-actor-wrap">
-              <span class="log-actor-name">${escapeHtml(item.actorName || 'Unbekannt')}</span>
+              <span class="log-actor-name">${escapeHtml(displayActor)}</span>
+              ${showSubIdent ? `<span class="log-actor-sub">@${escapeHtml(cleanIdent)}</span>` : ''}
               <span class="log-actor-role ${roleCls}">${roleLbl}</span>
             </div>
           </td>
@@ -1727,7 +1834,7 @@ end $$;`;
       totalModulesAtExit: state.modules.length,
       systemPermission: detectEmployeeSystemPermission(emp),
       reason: String(exitReason || '').trim() || 'Entfernt / Austritt',
-      removedBy: currentSession.displayName || currentSession.ident || 'Admin'
+      removedBy: getCurrentEditorName()
     };
   }
 
@@ -1883,7 +1990,8 @@ end $$;`;
                    ${editable ? `data-arch-edit-reason="${escapeHtml(item.archiveId)}" title="Klicken um Grund / Notiz zu bearbeiten"` : ''}>
                 ${escapeHtml(item.reason || '—')}
               </div>
-              <span class="arch-sub-meta">Archiviert von: ${escapeHtml(item.removedBy || 'Admin')}</span>
+              <span class="arch-sub-meta">Archiviert von: ${escapeHtml(toDisplayIdent(item.removedBy || 'Admin'))}</span>
+              ${item.lastEditedBy ? `<span class="arch-sub-meta">Zuletzt geändert von: ${escapeHtml(item.lastEditedBy)}${item.lastEditedAt ? ' (' + escapeHtml(item.lastEditedAt) + ')' : ''}</span>` : ''}
             </div>
           </td>
           ${editable ? `
@@ -1930,7 +2038,7 @@ end $$;`;
     if (dnDomInitialized) {
       for (let num = 1; num <= MAX_DN; num++) {
         const cur = state.dnSlots[num];
-        const curKey = cur ? `${cur.id || ''}|${cur.name || ''}` : '';
+        const curKey = cur ? `${cur.id || ''}|${cur.name || ''}|${cur.editedBy || ''}` : '';
         if (lastRenderedDnSnapshot[num] !== curKey) {
           lastRenderedDnSnapshot[num] = curKey;
           updateSingleDnDomSlot(num);
@@ -1948,8 +2056,11 @@ end $$;`;
       const matched = slotMatchesDnSearch(num, slot);
       const dimCls = (dnSearchQuery && !matched) ? 'is-dimmed' : '';
       const label = formatDnLabel(num);
+      const editorSuffix = (taken && slot?.editedBy)
+        ? ` • Geändert von: ${slot.editedBy}${slot.editedAt ? ' (' + slot.editedAt + ')' : ''}`
+        : '';
       const tip = taken
-        ? `${label} • Belegt: ${slot.name || '(Kein Name)'}${slot.id ? ' | ID: ' + slot.id : ''}`
+        ? `${label} • Belegt: ${slot.name || '(Kein Name)'}${slot.id ? ' | ID: ' + slot.id : ''}${editorSuffix}`
         : `${label} • Frei (Klicken zum Zuweisen)`;
       matrixHtml += `
         <div class="dn-matrix-tile ${taken ? 'is-taken' : 'is-free'} ${dimCls}"
@@ -1957,7 +2068,7 @@ end $$;`;
              data-jump-dn="${num}"
              title="${escapeHtml(tip)}">${escapeHtml(label)}</div>
       `;
-      lastRenderedDnSnapshot[num] = slot ? `${slot.id || ''}|${slot.name || ''}` : '';
+      lastRenderedDnSnapshot[num] = slot ? `${slot.id || ''}|${slot.name || ''}|${slot.editedBy || ''}` : '';
     }
     matrixEl.innerHTML = matrixHtml;
 
@@ -1979,9 +2090,12 @@ end $$;`;
         const label = formatDnLabel(num);
         const sName = slot?.name || '';
         const sId = slot?.id || '';
+        const rowTip = (taken && slot?.editedBy)
+          ? `Zugewiesen / geändert von: ${slot.editedBy}${slot.editedAt ? ' (' + slot.editedAt + ')' : ''}`
+          : '';
 
         rowsHtml += `
-          <div class="dn-slot-row ${taken ? 'is-taken' : 'is-free'}" id="dnRow_${num}" data-dn-num="${num}">
+          <div class="dn-slot-row ${taken ? 'is-taken' : 'is-free'}" id="dnRow_${num}" data-dn-num="${num}" title="${escapeHtml(rowTip)}">
             <div class="dn-slot-code">${escapeHtml(label)}</div>
             <div class="dn-name-wrap">
               <input type="text"
@@ -2039,14 +2153,20 @@ end $$;`;
 
   function updateSingleDnDomSlot(num) {
     const slot = state.dnSlots[num];
-    lastRenderedDnSnapshot[num] = slot ? `${slot.id || ''}|${slot.name || ''}` : '';
+    lastRenderedDnSnapshot[num] = slot ? `${slot.id || ''}|${slot.name || ''}|${slot.editedBy || ''}` : '';
     const taken = isDnSlotTaken(slot);
     const label = formatDnLabel(num);
+    const editorSuffix = (taken && slot?.editedBy)
+      ? ` • Geändert von: ${slot.editedBy}${slot.editedAt ? ' (' + slot.editedAt + ')' : ''}`
+      : '';
 
     const row = document.getElementById('dnRow_' + num);
     if (row) {
       row.classList.toggle('is-taken', taken);
       row.classList.toggle('is-free', !taken);
+      row.title = (taken && slot?.editedBy)
+        ? `Zugewiesen / geändert von: ${slot.editedBy}${slot.editedAt ? ' (' + slot.editedAt + ')' : ''}`
+        : '';
       const nameInp = row.querySelector('.dn-input-name');
       const idInp = row.querySelector('.dn-input-id');
       if (nameInp && document.activeElement !== nameInp) {
@@ -2063,7 +2183,7 @@ end $$;`;
       tile.classList.toggle('is-free', !taken);
       tile.classList.toggle('is-dimmed', Boolean(dnSearchQuery && !slotMatchesDnSearch(num, slot)));
       tile.title = taken
-        ? `${label} • Belegt: ${slot.name || '(Kein Name)'}${slot.id ? ' | ID: ' + slot.id : ''}`
+        ? `${label} • Belegt: ${slot.name || '(Kein Name)'}${slot.id ? ' | ID: ' + slot.id : ''}${editorSuffix}`
         : `${label} • Frei (Klicken zum Zuweisen)`;
     }
   }
@@ -2132,12 +2252,19 @@ end $$;`;
       const prevEmp = findEmployeeByPassport(prevSlot.id);
       if (prevEmp && parseDnNumber(prevEmp.dn) === num) {
         prevEmp.dn = '';
+        stampEmployeeEdit(prevEmp, 'Dienstnummer entfernt');
       }
     }
 
     if (!newId) {
       if (prevSlot && prevSlot.manualName && prevSlot.name) {
-        state.dnSlots[num] = { id: '', name: prevSlot.name, manualName: true };
+        state.dnSlots[num] = {
+          id: '',
+          name: prevSlot.name,
+          manualName: true,
+          editedBy: getCurrentEditorName(),
+          editedAt: fullTimestampString()
+        };
         if (prevSlot.id) {
           logAction('dn', 'Dienstnummer-ID entfernt', formatDnLabel(num), `ID ${prevSlot.id} entfernt (Manueller Name „${prevSlot.name}“ beibehalten)`);
         }
@@ -2165,10 +2292,13 @@ end $$;`;
           String(prevSlot.id || '').trim().toLowerCase() === String(emp.passport || '').trim().toLowerCase() &&
           parseDnNumber(emp.dn) === num;
         emp.dn = formatDnNumber(num);
+        stampEmployeeEdit(emp, `${formatDnLabel(num)} zugewiesen`);
         state.dnSlots[num] = {
           id: emp.passport,
           name: emp.name,
-          manualName: false
+          manualName: false,
+          editedBy: getCurrentEditorName(),
+          editedAt: fullTimestampString()
         };
         const row = document.getElementById('dnRow_' + num);
         const nameInp = row?.querySelector('.dn-input-name');
@@ -2184,7 +2314,9 @@ end $$;`;
         state.dnSlots[num] = {
           id: newId,
           name: keepName,
-          manualName: Boolean(keepName)
+          manualName: Boolean(keepName),
+          editedBy: getCurrentEditorName(),
+          editedAt: fullTimestampString()
         };
         if (!prevSlot || prevSlot.id !== newId) {
           logAction('dn', 'Dienstnummer manuell belegt (ID)', formatDnLabel(num), `ID: ${newId}${keepName ? ' • Name: ' + keepName : ''}`);
@@ -2212,7 +2344,10 @@ end $$;`;
       }
       if (prevSlot?.id) {
         const prevEmp = findEmployeeByPassport(prevSlot.id);
-        if (prevEmp && parseDnNumber(prevEmp.dn) === num) prevEmp.dn = '';
+        if (prevEmp && parseDnNumber(prevEmp.dn) === num) {
+          prevEmp.dn = '';
+          stampEmployeeEdit(prevEmp, 'Dienstnummer freigegeben');
+        }
       }
       delete state.dnSlots[num];
     } else {
@@ -2220,11 +2355,16 @@ end $$;`;
       state.dnSlots[num] = {
         id: curId,
         name: newName,
-        manualName: Boolean(newName)
+        manualName: Boolean(newName),
+        editedBy: getCurrentEditorName(),
+        editedAt: fullTimestampString()
       };
       if (curId) {
         const emp = findEmployeeByPassport(curId);
-        if (emp) emp.dn = formatDnNumber(num);
+        if (emp) {
+          emp.dn = formatDnNumber(num);
+          stampEmployeeEdit(emp, `${formatDnLabel(num)} zugewiesen`);
+        }
       }
       if (oldName !== newName) {
         logAction('dn', 'Dienstnummer-Name manuell gesetzt', formatDnLabel(num), `${oldName || '—'} → ${newName || '—'}${curId ? ' (ID: ' + curId + ')' : ''}`);
@@ -2247,6 +2387,7 @@ end $$;`;
       const emp = findEmployeeByPassport(prevSlot.id);
       if (emp && parseDnNumber(emp.dn) === num) {
         emp.dn = '';
+        stampEmployeeEdit(emp, 'Dienstnummer freigegeben');
       }
     }
     delete state.dnSlots[num];
@@ -2326,6 +2467,7 @@ end $$;`;
           const prevDn = emp.dn;
           const targetLabel = emp.name || emp.passport || 'Mitarbeiter';
           emp[field] = nextVal;
+          stampEmployeeEdit(emp, `${fieldLabels[field] || field} geändert`);
           if (field === 'passport' || field === 'dn' || field === 'name') {
             syncEmployeeToDnSystem(emp, prevPassport, prevDn);
           }
@@ -2397,6 +2539,7 @@ end $$;`;
       const oldBadge = emp.depts[slot] || '';
       if (oldBadge !== chosen) {
         emp.depts[slot] = chosen;
+        stampEmployeeEdit(emp, `Abteilung geändert (Slot ${slot + 1})`);
         logAction('employee', `Abteilung / Rolle geändert (Slot ${slot + 1})`, emp.name, `${oldBadge || 'Leer'} → ${chosen || 'Leer'}`);
         saveState();
       }
@@ -2420,6 +2563,7 @@ end $$;`;
       if (!Array.isArray(emp.depts)) emp.depts = ['', '', ''];
       const oldBadge = emp.depts[slot] || '';
       emp.depts[slot] = newName;
+      stampEmployeeEdit(emp, `Abteilung ${newName} zugewiesen`);
       logAction('employee', `Abteilung / Rolle zugewiesen (Slot ${slot + 1})`, emp.name, `${oldBadge || 'Leer'} → ${newName}`);
       saveState();
       closePopover();
@@ -2475,6 +2619,7 @@ end $$;`;
         emp.rank = newRank;
         if (newCat) emp.categoryId = newCat;
         emp.promoDate = todayString();
+        stampEmployeeEdit(emp, `Rang auf ${newRank} geändert`);
         logAction('employee', 'Rang geändert', emp.name, `${oldRank || '—'} → ${newRank}`);
         saveState();
         showToast(`${emp.name}: Rang geändert auf ${newRank}`);
@@ -2510,6 +2655,7 @@ end $$;`;
       const nextVal = opt.getAttribute('data-pick-val');
       if (oldVal !== nextVal) {
         emp[field] = nextVal;
+        stampEmployeeEdit(emp, `${label} auf ${nextVal} geändert`);
         logAction('employee', `${label} geändert`, emp.name, `${oldVal} → ${nextVal}`);
         saveState();
       }
@@ -2522,6 +2668,7 @@ end $$;`;
       const nextVal = document.getElementById('popCustomCounter').value.trim() || '0/3';
       if (oldVal !== nextVal) {
         emp[field] = nextVal;
+        stampEmployeeEdit(emp, `${label} auf ${nextVal} geändert`);
         logAction('employee', `${label} geändert`, emp.name, `${oldVal} → ${nextVal}`);
         saveState();
       }
@@ -3230,6 +3377,17 @@ end $$;`;
     }
 
     const email = user.email.toLowerCase();
+    const fallbackIdent = toDisplayIdent(email);
+    const typedName = String(pendingAuthDisplayName || '').trim();
+    pendingAuthDisplayName = '';
+
+    if (typedName) {
+      try {
+        await supabaseClient.auth.updateUser({ data: { display_name: typedName } });
+      } catch (e) {}
+    }
+
+    const metaName = typedName || String(user.user_metadata?.display_name || '').trim();
 
     // Check permission entry
     let { data: permRow } = await supabaseClient
@@ -3241,7 +3399,7 @@ end $$;`;
     // If not found yet, attempt automatic First-Admin claim (succeeds ONLY if 0 admins exist in DB)
     if (!permRow) {
       const { data: claimed } = await supabaseClient.rpc('claim_initial_admin', {
-        p_display_name: email.split('@')[0]
+        p_display_name: metaName || fallbackIdent
       });
       if (claimed) {
         const res = await supabaseClient
@@ -3257,10 +3415,25 @@ end $$;`;
     }
 
     if (permRow && (permRow.role === 'admin' || permRow.role === 'editor')) {
+      if (typedName && permRow.display_name !== typedName) {
+        if (permRow.role === 'admin') {
+          await supabaseClient.from('lspd_permissions').update({ display_name: typedName }).eq('id', permRow.id);
+        } else {
+          try {
+            await supabaseClient.rpc('set_my_display_name', { p_name: typedName });
+          } catch (e) {}
+        }
+        permRow.display_name = typedName;
+      }
+
+      const permName = toDisplayIdent(permRow.display_name || '');
+      const hasCustomPermName = permName && permName.toLowerCase() !== fallbackIdent.toLowerCase() && permName !== 'Seiten-Admin';
+      const resolvedDisplayName = typedName || (hasCustomPermName ? permName : (metaName || permName || fallbackIdent));
+
       currentSession = {
         role: permRow.role,
         ident: email,
-        displayName: permRow.display_name || email.split('@')[0],
+        displayName: resolvedDisplayName,
         canEditStructure: permRow.role === 'admin' || Boolean(permRow.can_edit_structure),
         isCloud: true,
         isPreview: false
@@ -3279,12 +3452,12 @@ end $$;`;
       currentSession = {
         role: 'viewer',
         ident: email,
-        displayName: email.split('@')[0],
+        displayName: metaName || fallbackIdent,
         canEditStructure: false,
         isCloud: true,
         isPreview: false
       };
-      showToast('Angemeldet, aber deine E-Mail ist noch nicht vom Admin freigeschaltet (Nur Ansicht).');
+      showToast('Angemeldet, aber dein Benutzername ist noch nicht vom Admin freigeschaltet (Nur Ansicht).');
     }
 
     renderAll();
@@ -3363,6 +3536,61 @@ end $$;`;
       : raw;
   }
 
+  async function promptOwnDisplayName() {
+    if (!canEditRoster()) return;
+    const curName = getCurrentEditorName();
+    const isGeneric = curName === 'Seiten-Admin' || curName.toLowerCase() === 'admin' || curName === 'Bearbeiter-Vorschau';
+    const nextNameRaw = await showPromptDialog({
+      title: '👤 Deinen Namen festlegen',
+      messageHtml: 'Gib deinen <strong>Namen</strong> ein (z.B. <em>Scott Sanchez</em>). Dieser Name wird bei allen deinen Änderungen im Verzeichnis, bei Dienstnummern, im Archiv und in den Logs angezeigt:',
+      placeholder: 'z.B. Scott Sanchez',
+      defaultValue: isGeneric ? '' : curName,
+      confirmText: '💾 Namen speichern',
+      icon: '👤'
+    });
+    if (nextNameRaw === null) return;
+    const nextName = nextNameRaw.trim();
+    if (!nextName) {
+      showToast('Bitte einen gültigen Namen eingeben.');
+      return;
+    }
+
+    const oldName = curName;
+    currentSession.displayName = nextName;
+
+    if (supabaseClient && currentSession.isCloud) {
+      try {
+        await supabaseClient.auth.updateUser({ data: { display_name: nextName } });
+      } catch (e) {}
+      if (isAdminUser()) {
+        await supabaseClient
+          .from('lspd_permissions')
+          .update({ display_name: nextName })
+          .ilike('email', currentSession.ident);
+      } else {
+        try {
+          await supabaseClient.rpc('set_my_display_name', { p_name: nextName });
+        } catch (e) {}
+      }
+    } else {
+      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(currentSession));
+      const match = localUsers.find(u => u.ident.toLowerCase() === String(currentSession.ident || '').toLowerCase());
+      if (match) {
+        match.displayName = nextName;
+        saveLocalUsers(localUsers);
+      }
+    }
+
+    if (oldName !== nextName) {
+      logAction('access', 'Anzeigename geändert', nextName, `${oldName} → ${nextName}`);
+    }
+    renderAll();
+    if (!accessModal.classList.contains('hidden')) {
+      renderAccessModalContent();
+    }
+    showToast(`Dein angezeigter Name ist jetzt: ${nextName}`);
+  }
+
   function openAuthModal() {
     closePopover();
     closeColorPicker();
@@ -3375,6 +3603,8 @@ end $$;`;
     document.getElementById('authIdentLabel').textContent = 'Benutzername';
     document.getElementById('authIdentifier').placeholder = 'z.B. admin';
     document.getElementById('authIdentifier').value = '';
+    const nameInp = document.getElementById('authDisplayName');
+    if (nameInp) nameInp.value = '';
     document.getElementById('authPassword').value = '';
 
     if (isCloud) {
@@ -3490,9 +3720,10 @@ end $$;`;
       return `
         <div class="config-list-item" data-acc-idx="${idx}">
           <div class="access-user-meta">
-            <span class="access-user-ident">${escapeHtml(dName ? `${dName} (${ident})` : ident)}${isSelf ? ' • Du' : ''}</span>
-            <span class="access-user-sub">${isCloud ? 'Cloud-Freigabe per Benutzername' : `Login: ${escapeHtml(ident)} | Code: ${escapeHtml(u.pass || '')}`}</span>
+            <span class="access-user-ident">${escapeHtml(dName ? `${dName} (@${ident})` : ident)}${isSelf ? ' • Du' : ''}</span>
+            <span class="access-user-sub">${isCloud ? `Benutzername: ${escapeHtml(ident)}` : `Login: ${escapeHtml(ident)} | Code: ${escapeHtml(u.pass || '')}`}</span>
           </div>
+          <input type="text" class="acc-name-inp" value="${escapeHtml(dName)}" placeholder="Name (z.B. Scott Sanchez)" style="width:170px" title="Name der Person (wird bei Änderungen angezeigt)" />
           <select class="acc-role-sel" style="width:128px">
             <option value="editor" ${role === 'editor' ? 'selected' : ''}>✏️ Bearbeiter</option>
             <option value="admin" ${role === 'admin' ? 'selected' : ''}>👑 Admin</option>
@@ -3509,6 +3740,34 @@ end $$;`;
     listEl.querySelectorAll('.config-list-item').forEach(row => {
       const idx = parseInt(row.getAttribute('data-acc-idx'), 10);
       const u = items[idx];
+
+      row.querySelector('.acc-name-inp').addEventListener('change', async e => {
+        const nextName = e.target.value.trim();
+        const userIdent = isCloud ? toDisplayIdent(u.email) : u.ident;
+        const isSelf = String(isCloud ? u.email : u.ident).toLowerCase() === String(currentSession.ident || '').toLowerCase();
+        if (isCloud) {
+          const { error } = await supabaseClient
+            .from('lspd_permissions')
+            .update({ display_name: nextName || userIdent })
+            .eq('id', u.id);
+          if (error) { showToast('Fehler: ' + error.message); return; }
+          if (isSelf) {
+            currentSession.displayName = nextName || userIdent;
+            try { await supabaseClient.auth.updateUser({ data: { display_name: currentSession.displayName } }); } catch (err) {}
+          }
+        } else {
+          u.displayName = nextName || userIdent;
+          saveLocalUsers(localUsers);
+          if (isSelf) {
+            currentSession.displayName = u.displayName;
+            localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(currentSession));
+          }
+        }
+        logAction('access', 'Name einer Person aktualisiert', nextName || userIdent, `Benutzer: ${userIdent}`);
+        renderAll();
+        renderAccessModalContent();
+        showToast(`Name gespeichert: ${nextName || userIdent}`);
+      });
 
       row.querySelector('.acc-role-sel').addEventListener('change', async e => {
         const nextRole = e.target.value;
@@ -3595,6 +3854,13 @@ end $$;`;
     document.getElementById('manageAccessBtn').addEventListener('click', () => {
       if (!isAdminUser() && (currentSession.isCloud || !currentSession.isPreview)) return;
       openAccessModal('accTabUsers');
+    });
+    document.getElementById('roleStatusBadge').addEventListener('click', () => {
+      if (!canEditRoster()) {
+        openAuthModal();
+        return;
+      }
+      promptOwnDisplayName();
     });
     document.getElementById('sealWrapper').addEventListener('click', () => {
       if (!canEditStructure()) return;
@@ -3767,12 +4033,19 @@ end $$;`;
           const isChecked = !!emp.modules[modId];
           const modObj = state.modules.find(m => m.id === modId);
           const modLabel = modObj ? modObj.short : modId;
+          stampEmployeeEdit(emp, `Ausbildung ${modLabel} ${isChecked ? '✓' : '☐'}`);
           logAction('training', `Ausbildung ${isChecked ? 'abgehakt (✓)' : 'entfernt (☐)'}`, emp.name, `Modul: ${modLabel}${modObj?.desc ? ' (' + modObj.desc + ')' : ''}`);
           saveState();
           // Instant DOM update without scroll jump
           modCell.classList.toggle('checked', isChecked);
           modCell.classList.toggle('unchecked', !isChecked);
           modCell.querySelector('.sheet-checkbox').textContent = isChecked ? '✓' : '';
+          const rowEl = modCell.closest('tr');
+          const nameTd = rowEl?.querySelector('.name-cell');
+          if (nameTd) {
+            nameTd.innerHTML = buildNameCellInnerHtml(emp);
+            nameTd.title = buildNameCellTitle(emp);
+          }
         }
         return;
       }
@@ -3978,6 +4251,7 @@ end $$;`;
         const oldEmp = idx !== -1 ? state.employees[idx] : null;
         const prevPassport = oldEmp ? oldEmp.passport : '';
         const prevDn = oldEmp ? oldEmp.dn : '';
+        stampEmployeeEdit(payload, 'Im Formular bearbeitet');
         if (idx !== -1) state.employees[idx] = payload;
         syncEmployeeToDnSystem(payload, prevPassport, prevDn);
 
@@ -4016,6 +4290,7 @@ end $$;`;
         );
         showToast(`Mitarbeiter "${payload.name}" aktualisiert`);
       } else {
+        stampEmployeeEdit(payload, 'Neu hinzugefügt');
         state.employees.push(payload);
         syncEmployeeToDnSystem(payload, '', '');
         const deptsTxt = (payload.depts || []).filter(Boolean).join(', ') || 'Keine';
@@ -4479,6 +4754,7 @@ end $$;`;
     document.getElementById('authForm').addEventListener('submit', async e => {
       e.preventDefault();
       const ident = document.getElementById('authIdentifier').value.trim();
+      const typedDisplayName = (document.getElementById('authDisplayName')?.value || '').trim();
       const pass = document.getElementById('authPassword').value;
       const errBox = document.getElementById('authErrorBox');
       errBox.classList.add('hidden');
@@ -4491,11 +4767,16 @@ end $$;`;
           errBox.classList.remove('hidden');
           return;
         }
+        pendingAuthDisplayName = typedDisplayName;
         submitBtn.disabled = true;
         try {
           let result;
           if (authModalMode === 'signup') {
-            result = await supabaseClient.auth.signUp({ email: authEmail, password: pass });
+            result = await supabaseClient.auth.signUp({
+              email: authEmail,
+              password: pass,
+              options: typedDisplayName ? { data: { display_name: typedDisplayName } } : undefined
+            });
           } else {
             result = await supabaseClient.auth.signInWithPassword({ email: authEmail, password: pass });
           }
@@ -4505,9 +4786,11 @@ end $$;`;
             errBox.classList.remove('hidden');
           } else {
             authModal.classList.add('hidden');
+            logAction('access', 'Benutzer angemeldet (Cloud)', typedDisplayName || toDisplayIdent(authEmail), `Benutzername: ${toDisplayIdent(authEmail)}`);
             showToast('Erfolgreich angemeldet');
           }
         } catch (err) {
+          pendingAuthDisplayName = '';
           errBox.textContent = err.message || 'Anmeldung fehlgeschlagen.';
           errBox.classList.remove('hidden');
         } finally {
@@ -4519,6 +4802,10 @@ end $$;`;
           errBox.textContent = 'Ungültiger Benutzername oder Zugangscode.';
           errBox.classList.remove('hidden');
           return;
+        }
+        if (typedDisplayName) {
+          match.displayName = typedDisplayName;
+          saveLocalUsers(localUsers);
         }
         currentSession = {
           role: match.role,
@@ -4734,6 +5021,8 @@ end $$;`;
         if (nextReason !== null) {
           const oldReason = entry.reason || '—';
           entry.reason = nextReason.trim() || '—';
+          entry.lastEditedBy = getCurrentEditorName();
+          entry.lastEditedAt = fullTimestampString();
           logAction('archive', 'Archiv-Vermerk bearbeitet', entry.name, `${oldReason} → ${entry.reason}`);
           saveState();
           renderArchiveView();
@@ -4751,6 +5040,8 @@ end $$;`;
         const order = ['member', 'editor', 'editor_struct', 'admin'];
         const curIdx = order.indexOf(entry.systemPermission || 'member');
         entry.systemPermission = order[(curIdx + 1) % order.length];
+        entry.lastEditedBy = getCurrentEditorName();
+        entry.lastEditedAt = fullTimestampString();
         logAction('archive', 'Dokumentierte Archiv-Berechtigung geändert', entry.name, `Neuer Status: ${entry.systemPermission}`);
         saveState();
         renderArchiveView();
@@ -4804,6 +5095,7 @@ end $$;`;
           modules: { ...(entry.modules || {}) }
         };
 
+        stampEmployeeEdit(restoredEmp, 'Aus Archiv wiedereingestellt');
         state.employees.push(restoredEmp);
         syncEmployeeToDnSystem(restoredEmp, '', '');
         state.archivedEmployees = state.archivedEmployees.filter(x => x.archiveId !== archId);
